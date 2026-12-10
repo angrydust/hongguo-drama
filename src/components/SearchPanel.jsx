@@ -1,7 +1,7 @@
 import { t, useLanguage } from '../i18n';
 import React, { useState, useRef, useEffect } from 'react';
 import './HongguoDownload.css';
-import { Search, Film, RefreshCw, ExternalLink, Download } from './icons';
+import { Search, Film, RefreshCw, ExternalLink } from './icons';
 import { isSubmitKey } from './episodeRange';
 import { readSearchHistory, saveSearchTerm, removeSearchTerm, clearSearchHistory, rememberCatalogTitles, getSearchSuggestions } from '../searchHistory';
 
@@ -227,28 +227,28 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
     }
   };
 
-  // 选中某部剧 -> 直接以最高画质提交整部剧下载（完成后自动合并并通知）
-  const pick = async (item) => {
+  // 选中某部剧 -> 拉取完整分集 -> 交给下载页
+  const pick = async (item, viewDetails = false) => {
     const request = ++requestVersion.current;
     pendingSearch.current = null;
     setLoading(false);
     setPickingId(item.series_id);
     setError('');
     try {
-      const res = await window.electronAPI.downloadSeriesFull({
-        seriesId: item.series_id,
-        seriesTitle: item.series_title,
-        cover: item.cover || '',
-        contentType: item.content_type,
-      });
+      const res = await window.electronAPI.searchResolve(item.series_id, { contentType: item.content_type });
       if (request !== requestVersion.current) return;
-      if (res && res.success) {
-        await onSelectSeries?.(res);
+      if (res && res.success && res.data) {
+        await (viewDetails ? onViewSeries : onSelectSeries)({
+          ...res.data,
+          cover: res.data.cover || item.cover || '',
+          description: [res.data.description, res.data.intro, res.data.series_intro, item.description, item.intro, item.series_intro]
+            .find(value => typeof value === 'string' && value.trim())?.trim() || '',
+        });
       } else {
-        setError((res && res.error) || '提交下载失败');
+        setError((res && res.error) || '拉取分集失败');
       }
     } catch (e) {
-      if (request === requestVersion.current) setError('提交下载异常: ' + e.message);
+      if (request === requestVersion.current) setError('拉取分集异常: ' + e.message);
     } finally {
       if (request === requestVersion.current) setPickingId('');
     }
@@ -359,7 +359,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
       </div>}
       {historyError && <p className="search-history-error" role="alert">{t(historyError)}</p>}
       <p className="settings-hint" style={{ marginTop: 8 }}>
-        {t(source === 'all' ? '同时搜索所有已启用来源，点击剧集即以最高画质下载整部剧并在完成后自动合并通知。' : '按剧名查找，点击剧集即以最高画质下载整部剧并在完成后自动合并通知。')}
+        {t(onViewSeries ? '点海报直接播放；详情与下载可单独打开。' : source === 'all' ? '同时搜索所有已启用来源，结果标明来源；选择一部即可查看全部剧集。' : '按剧名查找，选择一部即可查看全部剧集。')}
       </p>
 
       {results === null && !loading && !error && (
@@ -399,7 +399,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
                 disabled={pickingId !== ''}
                 className={`search-card ${pickingId === item.series_id ? 'picking' : ''}`}
                 onClick={() => pickingId === '' && pick(item)}
-                title={`${t('下载整部剧')}: ${item.series_title}`}
+                title={`${t(onViewSeries ? '点击播放' : '点击查看并下载')}: ${item.series_title}`}
               >
                 <div className="search-cover">
                   {item.cover ? (
@@ -415,13 +415,14 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
                   <div className="search-card-sub">
                     {pickingId === item.series_id ? (
                       <>
-                        <RefreshCw size={13} className="spin" />{t(" 正在提交下载…")}</>
+                        <RefreshCw size={13} className="spin" />{t(" 正在拉取分集…")}</>
                     ) : (
-                      <><span className="badge">{mediaSourceLabel(item.source, mediaSources)}</span>{item.new_release && <span className="badge-new">{t(item.released_today ? '今日上新' : 'App 新剧')}</span>}<Download size={13} />{t(" 下载")}</>
+                      <><span className="badge">{mediaSourceLabel(item.source, mediaSources)}</span>{item.new_release && <span className="badge-new">{t(item.released_today ? '今日上新' : 'App 新剧')}</span>}{t(item.fuzzy ? '补搜结果 · 查看剧集' : item.relevance === 2 ? '剧情相关 · 查看剧集' : item.relevance > 2 ? '其他结果 · 查看剧集' : '查看剧集')}</>
                     )}
                   </div>
                 </div>
               </button>
+              {onViewSeries && <button className="mobile-drama-details" disabled={pickingId !== ''} aria-label={t(`详情与下载：${item.series_title}`)} onClick={() => pick(item, true)}>{t("详情与下载")}</button>}
               </div>
             ))}
           </div>

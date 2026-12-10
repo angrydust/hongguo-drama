@@ -1,11 +1,11 @@
 import { t, useLanguage, getLanguage } from '../i18n';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Film, Download, RefreshCw } from './icons';
+import { Film, Play, RefreshCw } from './icons';
 import RandomDrama, { DramaPoster } from './RandomDrama';
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { feedCacheKey, readFeedCache, writeFeedCache } from './feedCache.mjs';
-import { loadRandomPool, waitForRequest } from './randomDramaModel.mjs';
+import { loadRandomPool, playRecommendedDrama, waitForRequest } from './randomDramaModel.mjs';
 import './DramaFeed.css';
 
 const CATALOG_CHANNEL_KEY = 'hongguo.feed.catalog.channel.v1';
@@ -175,21 +175,9 @@ function DramaFeed({ active = true, onNavigate }) {
     playController.current?.abort();
     const controller = new AbortController();
     playController.current = controller;
-    setPlayError(''); setNotice(''); setResolving(true);
-    try {
-      const result = await window.electronAPI.downloadSeriesFull({
-        seriesId: selected.series_id,
-        seriesTitle: selected.series_title,
-        cover: selected.cover || '',
-        contentType: selected.content_type,
-      });
-      if (controller.signal.aborted) return;
-      if (!result?.success) throw new Error(result?.error || '提交下载失败，请重试本剧');
-      setNotice(result.count > 0
-        ? `《${result.seriesTitle || selected.series_title}》已加入最高画质整剧下载（${result.total} 集），完成后自动合并并通知。`
-        : `《${result.seriesTitle || selected.series_title}》分集已就绪，正在自动合并并准备通知。`);
-    }
-    catch (cause) { if (!controller.signal.aborted) setPlayError(cause.message || '提交下载失败，请重试本剧'); }
+    setPlayError(''); setResolving(true);
+    try { await playRecommendedDrama(window.electronAPI, selected, { signal: controller.signal }); }
+    catch (cause) { if (!controller.signal.aborted) setPlayError(cause.message || '加载失败，请重试本剧'); }
     finally { if (!controller.signal.aborted) setResolving(false); }
   };
 
@@ -247,9 +235,9 @@ function DramaFeed({ active = true, onNavigate }) {
             <h3>{selected.series_title}</h3>
             <p className="drama-feed-tags">{[selected.episode_count > 0 && t('{0} 集', [selected.episode_count]), ...(selected.tags || [])].filter(Boolean).join(' · ') || t('来自{0}片单', [sourceLabel])}</p>
             {typeof introduction === 'string' && introduction.trim() && <p className="drama-feed-intro">{introduction}</p>}
-            <p className="drama-feed-play-note">{t("点击下载将自动选择最高画质下载整部剧，完成后合并为单个文件并发送通知。")}</p>
-            <div className="drama-feed-actions"><button className="btn btn-primary" disabled={resolving} onClick={startItem}><Download size={16} />{t(resolving ? '正在提交下载…' : '下载')}</button>
-              {resolving && <button className="btn btn-outline" onClick={() => { playController.current?.abort(); setResolving(false); setPlayError('已取消提交，可重试本剧。'); }}>{t("取消")}</button>}</div>
+            <p className="drama-feed-play-note">{t("在「我的剧库」选集、播放，接着上次继续看。")}</p>
+            <div className="drama-feed-actions"><button className="btn btn-primary" disabled={resolving} onClick={startItem}><Play size={16} />{t(resolving ? '正在打开剧库…' : '在剧库播放')}</button>
+              {resolving && <button className="btn btn-outline" onClick={() => { playController.current?.abort(); setResolving(false); setPlayError('已取消加载，可重试本剧。'); }}>{t("取消加载")}</button>}</div>
             {playError && <p className="drama-inline-error" role="alert">{t(playError)}</p>}
           </div>
         </div>

@@ -8,7 +8,7 @@ const releaseVersion = pkg.version.replace(/^(\d+\.\d+)\.0$/, '$1');
 const setupName = `hongguo-downloader-${releaseVersion}-win-x64-setup.exe`;
 const previousRelease = {
   version: '1.80.0',
-  url: 'https://github.com/angrydust/hongguo-drama/releases/download/v1.80/hongguo-downloader-1.80.0-win-x64-setup.exe',
+  url: 'https://github.com/jackotom/hongguo-drama/releases/download/v1.80/hongguo-downloader-1.80.0-win-x64-setup.exe',
   // GitHub release asset 655494674, verified against the release API.
   sha256: '37b2b54f68648eff6d4b29f221f90681e55a304aaf5a6720ebfc83d702c29b06',
 };

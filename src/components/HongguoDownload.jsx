@@ -35,7 +35,7 @@ function HongguoDownload({ onNavigate, active = true }) {
   const textExportRequest = useRef(null);
   const seriesIdRef = useRef(null);
   seriesIdRef.current = seriesData?.series_id;
-  const [downloadQuality, setDownloadQuality] = useState('auto');
+  const [downloadQuality, setDownloadQuality] = useState('1080p');
   const [qualityLoading, setQualityLoading] = useState(true);
   const [openingPlayer, setOpeningPlayer] = useState(false);
   const playPending = useRef(false);
@@ -75,7 +75,7 @@ function HongguoDownload({ onNavigate, active = true }) {
     let cancelled = false;
     setQualityLoading(true);
     window.electronAPI.getSettings().then((settings) => {
-      if (!cancelled) setDownloadQuality(['1080p', '720p'].includes(settings?.download_quality) ? settings.download_quality : 'auto');
+      if (!cancelled) setDownloadQuality(['1080p', '720p', 'auto'].includes(settings?.download_quality) ? settings.download_quality : '1080p');
       if (!cancelled && !exportInitialized.current) {
         const et = settings?.export_text || {};
         setExportKinds({ danmaku: et.danmaku === true, comments: et.comments === true, reviews: et.reviews === true });
@@ -120,15 +120,30 @@ function HongguoDownload({ onNavigate, active = true }) {
     setTab(next);
   };
 
-  // 搜索页直接触发整剧下载后的反馈
-  const handleSeriesFromSearch = async (res) => {
+  // 搜索选中一部剧后：复用既有的选集下载界面
+  const handleSeriesFromSearch = async (data, viewDetails = false) => {
     if (searchVersion !== resolveRequest.current) return;
-    setErrorMsg('');
-    if (res?.success) {
-      setSuccessMsg(res.count > 0
-        ? `《${res.seriesTitle || '所选短剧'}》已加入最高画质整剧下载（共 ${res.total} 集），完成后自动合并为单个文件并发送通知。`
-        : `《${res.seriesTitle || '所选短剧'}》分集已就绪，正在自动合并并准备通知。`);
+    if (mobile && !viewDetails) {
+      if (playPending.current) return;
+      const first = data.episodes.find(ep => !ep.locked);
+      if (!first) throw new Error('来源尚未开放可播放集数');
+      playPending.current = true;
+      try {
+        const result = await window.electronAPI.playSeries({ seriesId: data.series_id, resume: true });
+        if (!result?.success) throw new Error(result?.error || '打开播放器失败，请重试');
+      } finally { playPending.current = false; }
+      return;
     }
+    resolveRequest.current++;
+    setLoading(false);
+    setRangeInput('');
+    setErrorMsg('');
+    setTab('input');
+    setSeriesData(data);
+    clearTextExport();
+    setSelectedVids(new Set(data.episodes.filter((ep) => !ep.locked).map((ep) => ep.vid)));
+    setSuccessMsg(`已选中《${data.series_title}》共 ${data.total} 集，可直接播放或提交下载`);
+    document.querySelector('.main-content:not([hidden])')?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   // 解析红果短剧
@@ -247,28 +262,54 @@ function HongguoDownload({ onNavigate, active = true }) {
     }
   };
 
-  // 提交整部剧最高画质下载（完成后自动合并并通知）
+  // 提交批量下载
   const handleBatchDownload = async () => {
-    if (!seriesData) return;
+    if (!seriesData || selectedVids.size === 0) {
+      setErrorMsg('请至少勾选一集欲下载的短剧');
+      return;
+    }
+    const kinds = isHongguoSource ? { ...exportKinds } : { danmaku: false, comments: false, reviews: false };
+    const wantExport = kinds.danmaku || kinds.comments || kinds.reviews;
+    const request = { requestId: crypto.randomUUID(), seriesId: seriesData.series_id, kinds, done: !wantExport };
+    textExportRequest.current = request;
+    setExportNote(wantExport ? '正在后台导出文字数据…' : '');
+    setExportSettingsNote('');
     setSubmitting(true);
     setErrorMsg('');
     setSuccessMsg('');
     try {
-      const res = await window.electronAPI.downloadSeriesFull({
+      const selectedEps = seriesData.episodes.filter((ep) => !ep.locked && selectedVids.has(ep.vid));
+      const res = await window.electronAPI.hongguoDownloadBatch({
         seriesId: seriesData.series_id,
         seriesTitle: seriesData.series_title,
-        cover: seriesData.cover || '',
-        episodes: seriesData.episodes,
+        episodes: selectedEps,
+        quality: downloadQuality,
+        autoMerge: true,
+        export: kinds,
+        requestId: request.requestId,
       });
-      if (res?.success) {
-        setSuccessMsg(res.count > 0
-          ? `《${res.seriesTitle || seriesData.series_title}》已加入最高画质整剧下载（共 ${res.total} 集），完成后自动合并为单个文件并发送通知。`
-          : `《${res.seriesTitle || seriesData.series_title}》分集已就绪，正在自动合并并准备通知。`);
-      } else {
-        setErrorMsg(res?.error || '提交下载失败');
+      const isCurrent = () => textExportRequest.current === request && seriesIdRef.current === request.seriesId;
+      if (res.success) {
+        if (isHongguoSource) {
+          // 偏好保存失败不改变已提交的视频任务或后台导出结果。
+          Promise.resolve().then(() => window.electronAPI.saveSettings({ export_text: kinds })).then(saved => {
+            if (!saved?.success) throw new Error(saved?.error || '请稍后重试');
+          }).catch(error => {
+            if (isCurrent()) setExportSettingsNote(`导出选项未保存：${error.message || '请稍后重试'}；本次视频已提交，文字导出不受影响。`);
+          });
+        }
+        if (isCurrent()) setSuccessMsg(`已成功将 ${res.count} 集提交至下载队列！点击下方按钮跳转至“下载管理”查看实时进度。`);
+      } else if (isCurrent()) {
+        textExportRequest.current = null;
+        setExportNote('');
+        setErrorMsg(res.error || '提交下载失败');
       }
     } catch (err) {
-      setErrorMsg('提交下载异常: ' + err.message);
+      if (textExportRequest.current === request && seriesIdRef.current === request.seriesId) {
+        textExportRequest.current = null;
+        setExportNote('');
+        setErrorMsg('提交下载异常: ' + err.message);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -405,25 +446,115 @@ function HongguoDownload({ onNavigate, active = true }) {
 
             <div className="batch-action-bar">
               <div className="batch-action-row">
+                <button className="btn btn-outline" onClick={handlePlay}
+                  disabled={openingPlayer || !firstPlayable}
+                  title={t(firstPlayable ? '在我的剧库播放，未下载的分集会在线播放' : '当前剧集没有可播放的分集')}>
+                  {openingPlayer ? <RefreshCw size={16} className="spin" /> : <Play size={16} />}
+                  <span>{t(openingPlayer ? '正在打开…' : '立即播放')}</span>
+                </button>
+                <label className="batch-quality-control">
+                  <span>{t("下载清晰度")}</span>
+                  <select className="input-field" value={downloadQuality}
+                    aria-describedby="batch-quality-hint" disabled={qualityLoading || submitting}
+                    onChange={(event) => setDownloadQuality(event.target.value)}>
+                    <option value="1080p">{t("1080P（最高画质）")}</option>
+                    <option value="720p">720P</option>
+                    <option value="auto">{t("自动（兼容优先）")}</option>
+                  </select>
+                </label>
                 <button
                   className="btn btn-primary"
                   onClick={handleBatchDownload}
-                  disabled={submitting || !firstPlayable}
+                  disabled={qualityLoading || submitting || selectedVids.size === 0}
                 >
-                  {submitting ? <RefreshCw size={16} className="spin" /> : <Download size={16} />}
-                  <span>{t(submitting ? '正在提交下载…' : '下载')}</span>
+                  <Download size={16} />
+                  <span>{t("下载选中集数 (")}{t(selectedVids.size)}/{t(seriesData.total)})</span>
                 </button>
+                {onNavigate && (
+                  <button className="btn btn-outline" onClick={() => onNavigate('manager')}>
+                    <Folder size={16} />
+                    <span>{t("查看下载管理")}</span>
+                  </button>
+                )}
               </div>
+              {isHongguoSource && (
+                <div className="batch-export-controls" role="group" aria-label={t("随下载导出的文字数据")}>
+                  <span className="batch-export-title">{t("随下载导出")}</span>
+                  {[['danmaku', '弹幕'], ['comments', '评论'], ['reviews', '剧评']].map(([key, label]) => (
+                    <label key={key} className="batch-export-check">
+                      <input type="checkbox" aria-label={t(label)} checked={exportKinds[key]}
+                        disabled={qualityLoading || submitting}
+                        onChange={(event) => setExportKinds(prev => ({ ...prev, [key]: event.target.checked }))} />
+                      <span>{t(label)}</span>
+                    </label>
+                  ))}
+                  {exportNote && <span className="batch-export-note" role="status">{t(exportNote)}</span>}
+                  {exportSettingsNote && <span className="batch-export-note" role="alert">{t(exportSettingsNote)}</span>}
+                </div>
+              )}
             </div>
           </div>
 
-          <p className="settings-hint batch-quality-hint" id="batch-quality-hint">{t("点击下载后将自动寻找最高画质一集集下载整部剧，全部完成后自动合并为单个视频文件并发送系统通知。")}</p>
+          <p className="settings-hint batch-quality-hint" id="batch-quality-hint">{t("新建下载任务生效；红果片源所选清晰度不可用或下载失败时，自动尝试更低清晰度，并在下载管理中提示。已有文件不自动删除或覆盖。")}</p>
 
           {seriesData.web_accessible_episodes != null && seriesData.web_accessible_episodes < seriesData.total && (
             <p className="settings-hint">{t("网页源提供前 ")}{t(seriesData.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</p>
           )}
 
-          {seriesData.episodes.some((ep) => ep.locked) && <p className="settings-hint">{t("锁定集需在来源平台解锁，本应用不提供解锁；整剧下载会自动跳过锁定集。")}</p>}
+          {seriesData.episodes.some((ep) => ep.locked) && <p className="settings-hint">{t("锁定集需在来源平台解锁，本应用不提供解锁；全选和范围选择会自动跳过。")}</p>}
+
+          {/* 筛选与操作栏 */}
+          <div className="controls-row">
+            <div className="select-buttons">
+              <button className="btn-chip" onClick={handleSelectAll}>{t("全选")}</button>
+              <button className="btn-chip" onClick={handleInvertSelect}>{t("反选")}</button>
+              <button className="btn-chip" onClick={handleDeselectAll}>{t("取消全选")}</button>
+              <span className="divider"></span>
+              <button className="btn-chip" onClick={() => handleQuickSelect('first10')}>{t("前 10 集")}</button>
+              <button className="btn-chip" onClick={() => handleQuickSelect('first30')}>{t("前 30 集")}</button>
+              <button className="btn-chip" onClick={() => handleQuickSelect('last30')}>{t("后 30 集")}</button>
+            </div>
+
+            <div className="range-filter">
+              <span className="range-label">{t("范围筛选:")}</span>
+              <input
+                type="text"
+                className="range-input"
+                aria-label={t("选择集数范围")}
+                placeholder={t("如 1-30 或 1,5,10")}
+                value={rangeInput}
+                onChange={(e) => setRangeInput(e.target.value)}
+                onKeyDown={(e) => isSubmitKey(e) && handleApplyRange()}
+              />
+              <button className="btn-chip btn-chip-primary" onClick={handleApplyRange}>{t("应用")}</button>
+            </div>
+          </div>
+
+          {/* 剧集网格列表 */}
+          <div className="episode-grid">
+            {seriesData.episodes.map((ep) => {
+              const isChecked = selectedVids.has(ep.vid);
+              return (
+                <button
+                  type="button"
+                  disabled={ep.locked === true}
+                  title={t(ep.locked ? '需在来源平台解锁' : undefined)}
+                  aria-pressed={isChecked}
+                  key={ep.vid}
+                  className={`episode-card ${isChecked ? 'selected' : ''}`}
+                  onClick={() => toggleVid(ep.vid)}
+                >
+                  <div className="checkbox-icon">
+                    {isChecked ? <CheckSquare size={18} className="icon-checked" /> : <Square size={18} className="icon-unchecked" />}
+                  </div>
+                  <div className="episode-info">
+                    <span className="episode-num">{t("第 {0} 集", [String(ep.vid_index).padStart(2, '0')])}</span>
+                    {t(ep.locked ? <span className="episode-title">{t("锁定 · 需在来源解锁")}</span> : ep.title && <span className="episode-title">{ep.title}</span>)}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

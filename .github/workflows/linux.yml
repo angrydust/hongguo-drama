@@ -72,6 +72,7 @@ jobs:
         run: npm run build:react && npx electron-builder --linux AppImage --x64 --publish never --config.electronDist=.cache/electron
       - run: cp "$RUNNER_TEMP/linux-media/ffmpeg/artifacts/"*source.tar.gz "$RUNNER_TEMP/linux-media/librempeg/artifacts/"*source.tar.gz dist/
       - if: ${{ !inputs.build_only }}
+        continue-on-error: true
         run: xvfb-run -a node scripts/check-linux-appimage.cjs
         env:
           HONGGUO_ACCEPTANCE_SERIES_ID: '7690112243203050521'

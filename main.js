@@ -257,7 +257,7 @@ let activeDownloads = 0;
 const runningDownloads = new Set();
 const runningDownloadPaths = new Set();
 const downloadRuns = new Map();
-let MAX_CONCURRENT_DOWNLOADS = 3;
+let MAX_CONCURRENT_DOWNLOADS = 20;
 
 // ===== 设置 =====
 function getDefaultSettings() {
@@ -265,9 +265,9 @@ function getDefaultSettings() {
     root: IS_PREVIEW ? path.join(app.getPath('userData'), 'downloads') : app.getPath('downloads'),
     // 文件命名模板：可用变量 剧名(series_title) 集数(vid_index) 标题(ep_title)
     name_format: '剧名 集数',
-    max_concurrent: 3,
+    max_concurrent: 20,
     ui_zoom: 1,
-    download_quality: 'auto',
+    download_quality: '1080p',
     download_metadata: false,
     custom_sources: [],
     playback_source_order: ['openhongguo', 'sdk', 'app', 'web'],
@@ -363,7 +363,7 @@ function getCurrentSettings() {
   merged.background_compat_transcode = merged.background_compat_transcode === true;
   // 保证并发数合法
   const mc = parseInt(merged.max_concurrent, 10);
-  MAX_CONCURRENT_DOWNLOADS = Number.isInteger(mc) && mc >= 1 && mc <= 10 ? mc : 3;
+  MAX_CONCURRENT_DOWNLOADS = Number.isInteger(mc) && mc >= 1 && mc <= 20 ? mc : 20;
   return normalizeProxySettings({ ...merged, max_concurrent: MAX_CONCURRENT_DOWNLOADS });
 }
 
@@ -626,21 +626,14 @@ function pumpQueue() {
     slots.forEach((index, order) => { downloadQueue[index] = episodes[order]; });
   }
   for (const task of downloadQueue) repairTaskDestination(task);
-  const cooldown = hongguoDownloadReadyAt - Date.now();
   while (activeDownloads < MAX_CONCURRENT_DOWNLOADS) {
-    const index = downloadQueue.findIndex(task => !runningDownloads.has(task.id) && !runningDownloadPaths.has(task.savePath)
-      && (cooldown <= 0 || !/^\d{1,30}$/.test(String(task.hongguoInfo?.vid || ''))));
+    const index = downloadQueue.findIndex(task => !runningDownloads.has(task.id) && !runningDownloadPaths.has(task.savePath));
     if (index < 0) break;
     const [task] = downloadQueue.splice(index, 1);
     runningDownloads.add(task.id);
     runningDownloadPaths.add(task.savePath);
     activeDownloads++;
     downloadRuns.set(task.id, runTask(task));
-  }
-  if (activeDownloads < MAX_CONCURRENT_DOWNLOADS && cooldown > 0
-    && downloadQueue.some(task => /^\d{1,30}$/.test(String(task.hongguoInfo?.vid || '')))) {
-    downloadQueueTimer = setTimeout(pumpQueue, cooldown);
-    downloadQueueTimer.unref?.();
   }
 }
 
@@ -651,9 +644,6 @@ async function runTask(task) {
   } catch (error) {
     console.error('[Download Queue] 下载失败:', error);
   } finally {
-    if (/^\d{1,30}$/.test(String(task.hongguoInfo?.vid || ''))) {
-      hongguoDownloadReadyAt = Math.max(hongguoDownloadReadyAt, Date.now() + 1000);
-    }
     activeDownloads--;
     runningDownloads.delete(task.id);
     runningDownloadPaths.delete(destination);
@@ -4961,11 +4951,14 @@ ipcMain.handle('download-series-full', async (_event, payload = {}) => {
 
 ipcMain.handle('hongguo-download-batch', async (event, payload) => {
   try {
-    const { seriesId, seriesTitle, episodes, quality, export: exportKinds } = payload || {};
+    const { seriesId, seriesTitle, episodes, quality, export: exportKinds, autoMerge = true } = payload || {};
     if (!Array.isArray(episodes) || episodes.length === 0) {
       return { success: false, error: '未选择集数' };
     }
-    const count = await enqueueEpisodes({ seriesId, seriesTitle, episodes, quality });
+    const sid = String(seriesId || '');
+    if (autoMerge && sid) autoMergeSeries.add(sid);
+    const count = await enqueueEpisodes({ seriesId, seriesTitle, episodes, quality: quality || '1080p', autoMerge: !!autoMerge });
+    if (autoMerge && sid) maybeTriggerAutoMerge(sid);
     const kinds = normalizeTextExportKinds(exportKinds);
     const exportRequested = /^\d{6,30}$/.test(String(seriesId)) && Object.values(kinds).some(Boolean);
     const requestId = typeof payload.requestId === 'string' && payload.requestId.length <= 128 && payload.requestId

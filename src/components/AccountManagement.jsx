@@ -1,6 +1,6 @@
 import { t, useLanguage, getLanguage } from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, RefreshCw, User } from './icons';
+import { Play, RefreshCw, User } from './icons';
 import './AccountManagement.css';
 
 export default function AccountManagement({ active = true }) {
@@ -155,20 +155,23 @@ export default function AccountManagement({ active = true }) {
     finally { setBusy(false); }
   };
 
-  const downloadRow = async row => {
+  const open = async row => {
     if (!active || busy) return;
-    setBusy(true); setError(''); setStatus('');
+    setBusy(true); setError('');
     try {
-      const result = await window.electronAPI.downloadSeriesFull?.({
-        seriesId: row.series_id,
-        seriesTitle: row.series_title,
-        cover: row.cover || '',
-      });
-      if (!result?.success) throw new Error(result?.error || '提交下载失败');
-      setStatus(result.count > 0
-        ? `《${result.seriesTitle || row.series_title}》已加入最高画质整剧下载（${result.total} 集），完成后自动合并并通知。`
-        : `《${result.seriesTitle || row.series_title}》分集已就绪，正在自动合并并准备通知。`);
-    } catch (failure) { setError(failure.message || '提交下载失败，请重试'); }
+      const result = await window.electronAPI.playAccountHistory?.(row.series_id);
+      if (!result?.success) throw new Error(result?.error || '打开 APP 观看记录失败');
+    } catch (failure) { setError(failure.message || '打开 APP 观看记录失败，请重试'); }
+    finally { setBusy(false); }
+  };
+
+  const openFavorite = async row => {
+    if (!active || busy) return;
+    setBusy(true); setError('');
+    try {
+      const result = await window.electronAPI.playAccountFavorite?.(row.series_id);
+      if (!result?.success) throw new Error(result?.error || '打开官方收藏失败');
+    } catch (failure) { setError(failure.message || '打开官方收藏失败，请重试'); }
     finally { setBusy(false); }
   };
 
@@ -233,17 +236,17 @@ export default function AccountManagement({ active = true }) {
               : !rows.length ? <div className="account-history-empty">{t("APP 还没有观看记录。")}</div>
               : !visibleRows.length ? <div className="account-history-empty">{t("没有匹配的 APP 记录。")}</div>
               : <ul className="account-history-list">{visibleRows.map(row => <li key={row.series_id}>
-                <button type="button" disabled={busy} onClick={() => downloadRow(row)} aria-label={t(`下载 ${row.series_title}`)}>
+                <button type="button" disabled={busy} onClick={() => open(row)} aria-label={t(`继续观看 ${row.series_title} 第${row.vid_index}集`)}>
                   <span className="account-history-cover">
                     {row.cover && <img src={row.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
-                    <Download size={18} />
+                    <Play size={18} />
                   </span>
                   <span className="account-history-copy">
                     <strong>{row.series_title}</strong>
                     <small>{t("看到第 ")}{t(row.vid_index || '?')}{t(" 集")}{t(row.total ? ` / 共 ${row.total} 集` : '')} · {t(Math.floor(row.currentTime || 0))}:{t(String(Math.floor((row.currentTime || 0) % 60)).padStart(2, '0'))}</small>
                     <small>{t(row.updatedAt ? new Date(row.updatedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '时间未知')}</small>
                   </span>
-                  <span className="account-history-action"><Download size={14} />{t("下载")}</span>
+                  <span className="account-history-action"><Play size={14} />{t("继续观看")}</span>
                 </button>
               </li>)}</ul>)}
           </section>
@@ -256,17 +259,17 @@ export default function AccountManagement({ active = true }) {
               : !favorites.length ? <div className="account-history-empty">{t("红果账号的收藏夹是空的。")}</div>
               : !visibleFavorites.length ? <div className="account-history-empty">{t("没有匹配的收藏。")}</div>
               : <ul className="account-history-list">{visibleFavorites.map(row => <li key={row.series_id}>
-                <button type="button" disabled={busy} onClick={() => downloadRow(row)} aria-label={t(`下载收藏的 ${row.series_title}`)}>
+                <button type="button" disabled={busy} onClick={() => openFavorite(row)} aria-label={t(`打开收藏的 ${row.series_title}`)}>
                   <span className="account-history-cover">
                     {row.cover && <img src={row.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
-                    <Download size={18} />
+                    <Play size={18} />
                   </span>
                   <span className="account-history-copy">
                     <strong>{row.series_title}</strong>
                     <small>{row.total ? t(`共 ${row.total} 集`) : t('集数未知')}{row.intro ? ` · ${row.intro}` : ''}</small>
                     <small>{t(row.collectedAt ? new Date(row.collectedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '收藏时间未知')}</small>
                   </span>
-                  <span className="account-history-action"><Download size={14} />{t("下载")}</span>
+                  <span className="account-history-action"><Play size={14} />{t("打开")}</span>
                 </button>
               </li>)}</ul>)}
           </section>

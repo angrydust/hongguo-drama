@@ -1,9 +1,9 @@
 import { t, useLanguage } from '../i18n';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Film, Download, RefreshCw } from './icons';
+import { Film, Play, RefreshCw } from './icons';
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
-import { loadRandomPool, pickRandomDrama } from './randomDramaModel.mjs';
+import { loadRandomPool, pickRandomDrama, playRecommendedDrama } from './randomDramaModel.mjs';
 import './RandomDrama.css';
 
 export function DramaPoster({ item, className = '' }) {
@@ -45,7 +45,6 @@ export default function RandomDrama({ active, refreshKey = 0, onNavigate }) {
   const [resolving, setResolving] = useState(false);
   const [error, setError] = useState('');
   const [playError, setPlayError] = useState('');
-  const [downloadNotice, setDownloadNotice] = useState('');
   const listController = useRef(null);
   const playController = useRef(null);
   const drawTimer = useRef(null);
@@ -82,33 +81,21 @@ export default function RandomDrama({ active, refreshKey = 0, onNavigate }) {
     if (!active || loading || sourcesLoading || shaking || resolving) return;
     const next = pickRandomDrama(pool, previous.current);
     if (!next) { setError('这份片单里暂时没有另一部。刷新片单，或换个来源再抽。'); return; }
-    setError(''); setPlayError(''); setDownloadNotice(''); setShaking(true);
+    setError(''); setPlayError(''); setShaking(true);
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     drawTimer.current = setTimeout(() => {
       previous.current = next; setSelected(next); setShaking(false);
     }, reduced ? 0 : 620);
   };
 
-  const downloadCurrent = async () => {
+  const play = async () => {
     if (!active || !selected || resolving || sourcesLoading) return;
     playController.current?.abort();
     const controller = new AbortController();
     playController.current = controller;
-    setResolving(true); setPlayError(''); setDownloadNotice('');
-    try {
-      const result = await window.electronAPI.downloadSeriesFull({
-        seriesId: selected.series_id,
-        seriesTitle: selected.series_title,
-        cover: selected.cover || '',
-        contentType: selected.content_type,
-      });
-      if (controller.signal.aborted) return;
-      if (!result?.success) throw new Error(result?.error || '提交下载失败，请重试');
-      setDownloadNotice(result.count > 0
-        ? `《${result.seriesTitle || selected.series_title}》已加入最高画质整剧下载（${result.total} 集），完成后自动合并并通知。`
-        : `《${result.seriesTitle || selected.series_title}》分集已就绪，正在自动合并并准备通知。`);
-    }
-    catch (cause) { if (!controller.signal.aborted) setPlayError(cause.message || '提交下载失败，请重试'); }
+    setResolving(true); setPlayError('');
+    try { await playRecommendedDrama(window.electronAPI, selected, { signal: controller.signal }); }
+    catch (cause) { if (!controller.signal.aborted) setPlayError(cause.message || '打开失败，请重试'); }
     finally { if (!controller.signal.aborted) setResolving(false); }
   };
 
@@ -136,11 +123,10 @@ export default function RandomDrama({ active, refreshKey = 0, onNavigate }) {
           {selected.episode_count > 0 && <p>{t("共 ")}{t(selected.episode_count)}{t(" 集")}</p>}
           {selected.tags?.length > 0 && <p className="random-drama-tags">{selected.tags.join(' · ')}</p>}
           <div className="random-drama-actions">
-            <button className="btn btn-primary" disabled={resolving || shaking} onClick={downloadCurrent}><Download size={16} />{t(resolving ? '正在提交下载…' : '下载')}</button>
+            <button className="btn btn-primary" disabled={resolving || shaking} onClick={play}><Play size={16} />{t(resolving ? '正在打开…' : '在剧库播放')}</button>
             <button className="btn btn-outline" disabled={resolving || shaking} onClick={draw}><RefreshCw size={15} />{t("再抽一次")}</button>
           </div>
-          {resolving && <button className="drama-text-button" onClick={() => { playController.current?.abort(); setResolving(false); setPlayError('已取消提交，可以重试或再抽一部。'); }}>{t("取消")}</button>}
-          {downloadNotice && <p className="drama-feed-notice" role="status">{t(downloadNotice)}</p>}
+          {resolving && <button className="drama-text-button" onClick={() => { playController.current?.abort(); setResolving(false); setPlayError('已取消加载，可以重试或再抽一部。'); }}>{t("取消加载")}</button>}
           {playError && <p className="drama-inline-error" role="alert">{t(playError)}</p>}
         </div>
       </div>}

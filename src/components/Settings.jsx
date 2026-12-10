@@ -455,14 +455,14 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           <select
             className="input-field select-field"
             aria-label={t("最大并发下载数")}
-            value={settings.max_concurrent || 3}
+            value={settings.max_concurrent || 20}
             onChange={(e) => update('max_concurrent', parseInt(e.target.value, 10))}
           >
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+            {[1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 16, 20].map((n) => (
               <option key={n} value={n}>{t(n)}{t(" 个同时下载")}</option>
             ))}
           </select>
-          <p className="settings-hint">{t("同时下载 ")}<b>{settings.max_concurrent || 3}</b>{t(" 集（保存后立即生效）。 并发越高越快，但可能触发接口限流，建议 3~5。")}</p>
+          <p className="settings-hint">{t("同时下载 ")}<b>{settings.max_concurrent || 20}</b>{t(" 集（保存后立即生效，单集完成后立即补位下一集，无需等待整批完成）。")}</p>
         </div>
 
 
