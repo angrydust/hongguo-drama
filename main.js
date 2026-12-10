@@ -236,7 +236,7 @@ async function prepareHlsFile(playInfo, output, options = {}) {
   const common = {
     url: playInfo.url, output, ffmpeg: resolveFfmpeg('ffmpeg'),
     headers: { ...(playInfo.userAgent ? { 'User-Agent': playInfo.userAgent } : {}), ...(playInfo.referer ? { Referer: playInfo.referer } : {}) },
-    useProxy: !String(playInfo.vid).startsWith('custom:'), ...options, checkAccess: () => checkCustomAccess(playInfo.vid),
+    useProxy: true, ...options, checkAccess: () => checkCustomAccess(playInfo.vid),
   };
   try {
     return playInfo.format === 'hls'
@@ -290,9 +290,9 @@ function getDefaultSettings() {
     // 实验：红果 App 搜索优先；失败/空结果自动回退官网 API。
     search_app_enabled: false,
     // ===== 网络代理 =====
-    // proxy_enabled: 是否启用代理（关闭时忽略系统代理，直连）
+    // proxy_enabled: 是否启用代理（默认开启并跟随系统代理 / TUN Fake-IP）
     // proxy_mode:    system=跟随系统/环境变量 · custom=手动指定 · direct=强制直连
-    proxy_enabled: false,
+    proxy_enabled: true,
     proxy_mode: 'system',
     proxy_host: '127.0.0.1',
     proxy_port: 7890,
@@ -3510,7 +3510,6 @@ async function requestMedia(playInfo, options = {}) {
     ? require('./src/native/dramabox').mediaRequestOptions(url.href)
     : {
         ...require('./src/native/web-media-guard').webMediaRequestOptions(url.href),
-        ...(String(playInfo.vid).startsWith('custom:') ? { proxy: false } : {}),
       };
   const config = { method: 'GET', url: url.href, responseType: 'stream', timeout: 60000, ...options,
     ...safeNetwork,

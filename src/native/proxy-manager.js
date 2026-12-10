@@ -49,18 +49,51 @@ function createProxyManager({
     if (expectedVersion === version) activeAuth = auth;
   }
 
+  function parseSystemProxyRule(rule) {
+    if (typeof rule !== 'string') return null;
+    for (const part of rule.split(';')) {
+      const trimmed = part.trim();
+      const match = /^(PROXY|HTTPS)\s+([^\s;]+)$/i.exec(trimmed);
+      if (match) {
+        const scheme = match[1].toUpperCase() === 'HTTPS' ? 'https' : 'http';
+        return `${scheme}://${match[2]}`;
+      }
+    }
+    return null;
+  }
+
+  async function resolveSystemProxyFromSession(sessions) {
+    const primary = sessions.find(item => item && typeof item.resolveProxy === 'function');
+    if (!primary) return null;
+    try {
+      const rule = await primary.resolveProxy(config.testUrl);
+      return parseSystemProxyRule(rule);
+    } catch (_) {
+      return null;
+    }
+  }
+
   async function apply(settings) {
     const resolved = config.resolve(settings);
     const currentVersion = ++version;
     desired = resolved;
-    try { await applyToSession(resolved, getSessions(), currentVersion); }
+    const sessions = getSessions();
+    try { await applyToSession(resolved, sessions, currentVersion); }
     catch (error) {
       if (error?.message === '代理设置已被更新') throw error;
       throw new Error('设置网络代理失败，请重试。');
     }
     if (currentVersion !== version) throw new Error('代理设置已被更新');
-    config.applyToEnv(resolved);
-    log(`[Proxy] mode=${resolved.mode}`);
+    let effective = resolved;
+    if (resolved.mode === 'system' && !resolved.url) {
+      const systemUrl = await resolveSystemProxyFromSession(sessions);
+      if (currentVersion !== version) throw new Error('代理设置已被更新');
+      if (systemUrl) {
+        effective = { mode: 'custom', url: systemUrl };
+      }
+    }
+    config.applyToEnv(effective);
+    log(`[Proxy] mode=${resolved.mode}${effective.url && resolved.mode === 'system' ? ` (system=${config.publicUrl(effective.url)})` : ''}`);
     return resolved;
   }
 
