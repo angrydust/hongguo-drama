@@ -1,3 +1,4 @@
+const fs = require('node:fs');
 const os = require('node:os');
 const { Worker, isMainThread, parentPort } = require('node:worker_threads');
 
@@ -87,6 +88,9 @@ if (isMainThread) {
       entry.terminated = true;
       activeWorkers = Math.max(0, activeWorkers - 1);
       entry.worker.terminate().catch(() => {}).finally(() => {
+        if (payload?.dstPath) {
+          try { fs.unlinkSync(payload.dstPath); } catch (_) {}
+        }
         dispatch();
         reject(new Error('已取消'));
       });
