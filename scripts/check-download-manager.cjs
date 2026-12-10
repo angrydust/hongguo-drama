@@ -250,6 +250,16 @@ const runningMerge = () => ({ id: 'm', seriesId: 'A', status: 'running', total: 
     ui.unmount();
   });
 
+  await test('active download displays elapsed time and estimated remaining time', async () => {
+    const ui = mount({
+      getDownloadTasks: async () => [task(1, 'downloading', 'A', '示例剧 A'), task(2, 'pending', 'A', '示例剧 A')],
+    });
+    await ui.flush();
+    assert.ok(ui.text().includes('已耗时'), 'active download must display elapsed time');
+    assert.ok(ui.text().includes('预计剩余'), 'active download must display ETA');
+    ui.unmount();
+  });
+
   console.log(`${passed}/${passed + failures} download manager checks passed`);
   process.exitCode = failures ? 1 : 0;
 })();

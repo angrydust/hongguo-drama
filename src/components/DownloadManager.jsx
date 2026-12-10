@@ -62,12 +62,14 @@ function DownloadManager({ onNavigate, active = true }) {
   const [mergingId, setMergingId] = useState('');
   const [playMode, setPlayMode] = useState('browser'); // 'browser' | 'builtin'
   const [builtinPlayer, setBuiltinPlayer] = useState(null); // { title, url }
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const toastTimerRef = useRef(null);
   const activeRef = useRef(active);
   activeRef.current = active;
   const requests = useRef({ tasks: 0, queue: 0, merges: 0 });
   const refreshInFlightRef = useRef(false);
   const liveProgressRef = useRef(new Map());
+  const downloadTimerRef = useRef(new Map());
 
   const showToast = useCallback((text, type = 'success') => {
     setToast({ text, type });
@@ -312,6 +314,7 @@ function DownloadManager({ onNavigate, active = true }) {
         waitingRetry,
         failed,
         stopped,
+        progressSum,
         overallPct,
         status,
         statusLabel,
@@ -322,6 +325,39 @@ function DownloadManager({ onNavigate, active = true }) {
     groups.sort((a, b) => a.rank - b.rank || b.latestTime - a.latestTime || a.title.localeCompare(b.title, 'zh-CN', { numeric: true }));
     return groups;
   }, [tasks, mergeTasks]);
+
+  const hasActiveDownloadGroup = useMemo(
+    () => seriesGroups.some((g) => g.downloading > 0 || g.pending > 0 || g.waitingRetry > 0),
+    [seriesGroups]
+  );
+
+  useEffect(() => {
+    const timers = downloadTimerRef.current;
+    const activeIds = new Set();
+    const now = Date.now();
+    for (const group of seriesGroups) {
+      const isDownloading = group.downloading > 0 || group.pending > 0 || group.waitingRetry > 0;
+      if (!isDownloading) continue;
+      activeIds.add(group.seriesId);
+      const existing = timers.get(group.seriesId);
+      if (!existing) {
+        timers.set(group.seriesId, { startedAt: now, baseProgress: group.progressSum || 0 });
+      } else if ((group.progressSum || 0) < existing.baseProgress) {
+        // Progress reset (e.g. retried or requeued): keep elapsed anchor but lower baseProgress so ETA stays accurate.
+        existing.baseProgress = group.progressSum || 0;
+      }
+    }
+    for (const key of [...timers.keys()]) {
+      if (!activeIds.has(key)) timers.delete(key);
+    }
+  }, [seriesGroups]);
+
+  useEffect(() => {
+    if (!active || !hasActiveDownloadGroup) return;
+    setNowTick(Date.now());
+    const id = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [active, hasActiveDownloadGroup]);
 
   const toggleExpand = (seriesId) => {
     setExpandedGroups((prev) => {
@@ -632,6 +668,22 @@ function DownloadManager({ onNavigate, active = true }) {
             const hasActive = group.downloading > 0 || group.pending > 0 || group.waitingRetry > 0;
             const canManualMerge = group.total > 0 && group.completed === group.total && (!merge || merge.status === 'failed' || merge.status === 'stopped');
             const currentDownloading = group.tasks.find(item => item.status === 'downloading');
+            let downloadElapsed = null;
+            let downloadEta = null;
+            if (hasActive && merge?.status !== 'running') {
+              const tracker = downloadTimerRef.current.get(group.seriesId);
+              if (tracker) {
+                const elapsedSec = Math.max(0, (nowTick - tracker.startedAt) / 1000);
+                downloadElapsed = Math.floor(elapsedSec);
+                const deltaProgress = (group.progressSum || 0) - tracker.baseProgress;
+                const remainingProgress = Math.max(0, group.total * 100 - (group.progressSum || 0));
+                if (remainingProgress <= 0) {
+                  downloadEta = 0;
+                } else if (elapsedSec >= 1 && deltaProgress > 0.5) {
+                  downloadEta = Math.ceil(remainingProgress / (deltaProgress / elapsedSec));
+                }
+              }
+            }
 
             return (
               <section key={group.seriesId} className={`dm-group-card dm-group-${group.status}`}>
@@ -658,6 +710,12 @@ function DownloadManager({ onNavigate, active = true }) {
                           {group.downloading > 1 ? ` · ${t("共 ")}${group.downloading}${t(" 集并发中")}` : ''}
                         </span>
                       )}
+                      {downloadElapsed !== null && (
+                        <span>
+                          · {t("已耗时 ")}{fmtElapsed(downloadElapsed)}
+                          · {t("预计剩余 ")}{downloadEta !== null ? fmtElapsed(downloadEta) : t("计算中…")}
+                        </span>
+                      )}
                       {merge?.status === 'completed' && (
                         <span className="dm-group-merged-file">
                           <Layers size={13} /> {merge.outputName}{merge.outputBytes ? ` · ${fmtBytes(merge.outputBytes)}` : ''}
@@ -666,7 +724,8 @@ function DownloadManager({ onNavigate, active = true }) {
                       {merge?.status === 'running' && (
                         <span>
                           <Layers size={13} /> {t(merge.stageText || '正在合并')} · {merge.done || 0}/{merge.total}{t(" 集")}
-                          {Number.isFinite(merge.etaSeconds) ? ` · 约剩 ${fmtElapsed(merge.etaSeconds)}` : ''}
+                          {Number.isFinite(merge.elapsedSeconds) ? ` · ${t("已耗时 ")}${fmtElapsed(merge.elapsedSeconds)}` : ''}
+                          {Number.isFinite(merge.etaSeconds) ? ` · ${t("预计剩余 ")}${fmtElapsed(merge.etaSeconds)}` : ''}
                         </span>
                       )}
                       {merge?.status === 'failed' && (
