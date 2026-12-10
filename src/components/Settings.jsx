@@ -473,7 +473,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
             value={settings.downloaded_play_mode === 'builtin' ? 'builtin' : 'browser'}
             onChange={(e) => update('downloaded_play_mode', e.target.value)}
           >
-            <option value="browser">{t("系统默认浏览器（默认）")}</option>
+            <option value="browser">{t("系统默认播放器（默认）")}</option>
             <option value="builtin">{t("内置播放器")}</option>
           </select>
           <p className="settings-hint">{t("点击下载管理中的「播放」按钮时默认使用的播放方式；下载管理中也支持随时临时切换浏览器或内置播放器播放。")}</p>

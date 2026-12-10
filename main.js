@@ -2688,11 +2688,15 @@ async function resolveLocalPlayUrls(filePath, title) {
 
 ipcMain.handle('play-downloaded-in-browser', async (_event, payload = {}) => {
   try {
-    const { watchUrl } = await resolveLocalPlayUrls(payload.filePath, payload.title);
-    await shell.openExternal(watchUrl);
-    return { success: true, url: watchUrl };
+    const filePath = String(payload?.filePath || '').trim();
+    if (!filePath || !fs.existsSync(filePath)) return { success: false, error: '视频文件不存在，可能已被移动或删除' };
+    const stat = fs.lstatSync(filePath);
+    if (!stat.isFile() || stat.isSymbolicLink()) return { success: false, error: '无效的视频文件路径' };
+    const openError = await shell.openPath(filePath);
+    if (openError) return { success: false, error: `无法调用系统默认播放器：${openError}` };
+    return { success: true };
   } catch (error) {
-    return { success: false, error: error.message || '打开系统浏览器播放失败' };
+    return { success: false, error: error.message || '打开系统默认播放器失败' };
   }
 });
 

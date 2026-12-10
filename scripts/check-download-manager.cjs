@@ -188,7 +188,7 @@ const runningMerge = () => ({ id: 'm', seriesId: 'A', status: 'running', total: 
     await ui.button('播放').props.onClick(); await ui.flush();
     assert.equal(streamCalls.length, 1);
     assert.equal(streamCalls[0].filePath, '/tmp/A.mp4');
-    assert.ok(ui.button('浏览器播'), 'secondary button must offer browser playback');
+    assert.ok(ui.button('系统播放'), 'secondary button must offer system player playback');
     ui.unmount();
   });
 

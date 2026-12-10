@@ -390,8 +390,8 @@ function DownloadManager({ onNavigate, active = true }) {
           filePath: target.filePath,
           title: group.title,
         });
-        if (!res?.success) throw new Error(res?.error || '打开系统浏览器播放失败');
-        showToast(`已在系统默认浏览器打开《${group.title}》`);
+        if (!res?.success) throw new Error(res?.error || '打开系统默认播放器失败');
+        showToast(`已用系统默认播放器打开《${group.title}》`);
       } else if (target.isMerged) {
         const res = await window.electronAPI.getLocalVideoStreamUrl({
           filePath: target.filePath,
@@ -613,18 +613,18 @@ function DownloadManager({ onNavigate, active = true }) {
                       <>
                         <button
                           className="btn btn-primary btn-sm"
-                          title={t(playMode === 'builtin' ? '使用内置播放器播放（可在设置修改默认方式）' : '使用系统默认浏览器播放（可在设置修改默认方式）')}
+                          title={t(playMode === 'builtin' ? '使用内置播放器播放（可在设置修改默认方式）' : '使用系统默认播放器播放（可在设置修改默认方式）')}
                           onClick={() => playGroup(group, playMode)}
                         >
                           <Play size={14} />{t("播放")}
                         </button>
                         <button
                           className="btn btn-outline btn-sm"
-                          title={t(playMode === 'builtin' ? '改用系统默认浏览器播放' : '改用内置播放器播放')}
+                          title={t(playMode === 'builtin' ? '改用系统默认播放器播放' : '改用内置播放器播放')}
                           onClick={() => playGroup(group, playMode === 'builtin' ? 'browser' : 'builtin')}
                         >
                           {playMode === 'builtin' ? <ExternalLink size={14} /> : <Film size={14} />}
-                          {t(playMode === 'builtin' ? '浏览器播' : '内置播放')}
+                          {t(playMode === 'builtin' ? '系统播放' : '内置播放')}
                         </button>
                       </>
                     )}
