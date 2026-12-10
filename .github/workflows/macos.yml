@@ -23,7 +23,7 @@ jobs:
             runner: macos-15
           - arch: x64
             lipo_arch: x86_64
-            runner: macos-15-intel
+            runner: macos-15
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -49,17 +49,26 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Ensure pkg-config is available
-        run: |
-          if ! command -v pkg-config >/dev/null 2>&1; then
-            brew install pkg-config
-          fi
-
       - uses: actions/cache@v4
         id: sdk-cache
         with:
           path: build/sdk-playback/darwin-${{ matrix.arch }}/hongguo-sdk-playback
           key: macos-${{ matrix.arch }}-sdk-playback-${{ hashFiles('scripts/build-sdk-playback-mac.sh', 'scripts/sdk-playback/resolve_cli.py', 'scripts/sdk-playback/vendor/**') }}
+
+      - uses: actions/cache@v4
+        id: media-cache
+        with:
+          path: |
+            build/ffmpeg/darwin-${{ matrix.arch }}
+            build/ffmpeg/LIBREMPEG-*
+          key: macos-${{ matrix.arch }}-media-${{ hashFiles('scripts/setup-ffmpeg-mac.js', 'scripts/build-ffmpeg-source-mac.sh', 'scripts/build-ffmpeg-source-mac-x64.sh', 'scripts/build-librempeg-source.sh', 'scripts/librempeg-videotoolbox-prototype.patch') }}
+
+      - name: Ensure pkg-config is available
+        if: ${{ steps.sdk-cache.outputs.cache-hit != 'true' || steps.media-cache.outputs.cache-hit != 'true' }}
+        run: |
+          if ! command -v pkg-config >/dev/null 2>&1; then
+            brew install pkg-config
+          fi
 
       - name: Build macOS ${{ matrix.arch }} SDK playback helper
         if: ${{ steps.sdk-cache.outputs.cache-hit != 'true' }}
@@ -70,16 +79,18 @@ jobs:
           chmod 755 "build/sdk-playback/darwin-${{ matrix.arch }}/hongguo-sdk-playback"
           lipo "build/sdk-playback/darwin-${{ matrix.arch }}/hongguo-sdk-playback" -verify_arch "${{ matrix.lipo_arch }}"
 
+      - name: Build macOS ${{ matrix.arch }} FFmpeg and Librempeg
+        if: ${{ steps.media-cache.outputs.cache-hit != 'true' }}
+        run: node scripts/setup-ffmpeg-mac.js "${{ matrix.arch }}"
+
       - uses: actions/cache@v4
-        id: media-cache
         with:
           path: |
-            build/ffmpeg/darwin-${{ matrix.arch }}
-            build/ffmpeg/LIBREMPEG-*
-          key: macos-${{ matrix.arch }}-media-${{ hashFiles('scripts/setup-ffmpeg-mac.js', 'scripts/build-ffmpeg-source-mac.sh', 'scripts/build-ffmpeg-source-mac-x64.sh', 'scripts/build-librempeg-source.sh', 'scripts/librempeg-videotoolbox-prototype.patch') }}
-
-      - name: Build macOS ${{ matrix.arch }} FFmpeg and Librempeg
-        run: node scripts/setup-ffmpeg-mac.js "${{ matrix.arch }}"
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: macos-${{ matrix.arch }}-electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            macos-${{ matrix.arch }}-electron-
 
       - name: Install npm dependencies
         run: npm ci --no-audit --no-fund

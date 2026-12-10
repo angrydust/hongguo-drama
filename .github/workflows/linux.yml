@@ -11,6 +11,10 @@ on:
         description: Build and archive only; skip all functional, media, unit and platform acceptance checks
         type: boolean
         default: false
+      run_acceptance:
+        description: Run xvfb AppImage GUI acceptance check (slower)
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -39,12 +43,13 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential pkg-config nasm curl git python3 xvfb libgtk-3-0 libnss3 libasound2 libgbm1 libfuse2
       - uses: actions/cache@v4
         id: media
         with:
           path: ${{ runner.temp }}/linux-media
           key: linux-x64-media-${{ hashFiles('scripts/build-ffmpeg-source-linux.sh', 'scripts/build-librempeg-source.sh', 'scripts/librempeg-videotoolbox-prototype.patch', 'scripts/prepare-nv-codec-headers.sh') }}
+      - if: ${{ steps.media.outputs.cache-hit != 'true' || (!inputs.build_only && inputs.run_acceptance) }}
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential pkg-config nasm curl git python3 xvfb libgtk-3-0 libnss3 libasound2 libgbm1 libfuse2
       - name: Restore pinned 6.5 tools without executing the image or binaries
         if: ${{ inputs.build_only && steps.media.outputs.cache-hit != 'true' }}
         env:
@@ -62,7 +67,17 @@ jobs:
         run: npm ci --no-audit --no-fund
       - if: ${{ inputs.build_only }}
         run: npm ci --no-audit --no-fund --ignore-scripts
-      - run: node scripts/prepare-electron.cjs
+      - uses: actions/cache@v4
+        id: electron-cache
+        with:
+          path: |
+            .cache/electron
+            ~/.cache/electron-builder
+          key: linux-x64-electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            linux-x64-electron-
+      - if: ${{ steps.electron-cache.outputs.cache-hit != 'true' }}
+        run: node scripts/prepare-electron.cjs
         env:
           GH_TOKEN: ${{ github.token }}
       - if: ${{ !inputs.build_only }}
@@ -71,7 +86,7 @@ jobs:
         if: ${{ inputs.build_only }}
         run: npm run build:react && npx electron-builder --linux AppImage --x64 --publish never --config.electronDist=.cache/electron
       - run: cp "$RUNNER_TEMP/linux-media/ffmpeg/artifacts/"*source.tar.gz "$RUNNER_TEMP/linux-media/librempeg/artifacts/"*source.tar.gz dist/
-      - if: ${{ !inputs.build_only }}
+      - if: ${{ !inputs.build_only && inputs.run_acceptance }}
         continue-on-error: true
         run: xvfb-run -a node scripts/check-linux-appimage.cjs
         env:

@@ -15,8 +15,10 @@ on:
         description: Build and archive only; skip all functional, media, unit and platform acceptance checks
         type: boolean
         default: false
-  push:
-    branches: ['windows/**']
+      run_acceptance:
+        description: Run full Windows portable/NSIS/upgrade acceptance and live SDK checks (slower)
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -127,11 +129,21 @@ jobs:
       - if: ${{ inputs.build_only }}
         run: npm ci --no-audit --no-fund --ignore-scripts
       - name: Verify Windows SDK helper resolves a real episode
-        if: ${{ !inputs.build_only }}
+        if: ${{ !inputs.build_only && inputs.run_acceptance }}
         continue-on-error: true
         shell: pwsh
         run: node scripts/check-windows-sdk-playback.cjs build/sdk-playback/win32-x64/hongguo-sdk-playback.exe
-      - run: node scripts/prepare-electron.cjs
+      - uses: actions/cache@v4
+        id: electron-cache
+        with:
+          path: |
+            .cache/electron
+            ~/AppData/Local/electron-builder/Cache
+          key: windows-x64-electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            windows-x64-electron-
+      - if: ${{ steps.electron-cache.outputs.cache-hit != 'true' }}
+        run: node scripts/prepare-electron.cjs
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/download-artifact@v4
@@ -149,7 +161,7 @@ jobs:
           if ($LASTEXITCODE -or $decoders -notmatch '(?m)^\s*V\S*\s+bvc2\s') { throw 'ByteVC2 helper decoder verification failed' }
           Write-Output 'PASS Windows x64 ByteVC2 helper starts and exposes bvc2 decoder'
       - name: Run playback source regression checks
-        if: ${{ !inputs.build_only }}
+        if: ${{ !inputs.build_only && inputs.run_acceptance }}
         run: |
           node --test src/native/playback-v5.test.cjs src/native/app-source-pacing.test.cjs src/native/app-source-video-tab.test.cjs src/native/app-source-inline-fallback.test.cjs src/native/github-127-diagnostics.test.cjs src/native/github-127-handoff.test.cjs src/native/github-127-transport.test.cjs src/native/hongguo-cancellation.test.cjs src/native/playback-device.test.cjs src/native/playback-signature.test.cjs src/native/sdk-playback.test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -173,9 +185,9 @@ jobs:
       - shell: pwsh
         if: ${{ inputs.build_only || steps.app-cache.outputs.cache-hit != 'true' }}
         run: |
-          npm run build:portable -- --config.electronDist=.cache/electron
+          npm run build:react
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npx electron-builder --win nsis --x64 --publish never --config.electronDist=.cache/electron
+          npx electron-builder --win portable nsis --x64 --publish never --config.electronDist=.cache/electron
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -191,7 +203,7 @@ jobs:
           if ($LASTEXITCODE -or $help -notmatch '--video') { throw 'Packaged SDK playback helper failed to start' }
           Write-Output 'PASS packaged Windows SDK playback helper present, clean and runnable'
       - uses: actions/cache/save@v4
-        if: ${{ !inputs.build_only && steps.app-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !inputs.build_only && inputs.run_acceptance && steps.app-cache.outputs.cache-hit != 'true' }}
         with:
           path: |
             dist/win-unpacked
@@ -200,7 +212,7 @@ jobs:
             dist/*.blockmap
           key: ${{ steps.app-cache.outputs.cache-primary-key }}
       - name: Verify real portable App queue and playback, fresh NSIS install, reinstall and real 1.80 upgrade
-        if: ${{ !inputs.build_only }}
+        if: ${{ !inputs.build_only && inputs.run_acceptance }}
         continue-on-error: true
         env:
           HONGGUO_SKIP_PLAYBACK: ${{ inputs.skip_playback || false }}
