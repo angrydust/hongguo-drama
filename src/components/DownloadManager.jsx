@@ -255,7 +255,7 @@ function DownloadManager({ onNavigate, active = true }) {
 
     for (const merge of mergeTasks) {
       const sid = String(merge.seriesId || `merge:${merge.id}`);
-      const group = ensure(sid, merge.seriesTitle || '未命名短剧', '', merge.startTime || 0);
+      const group = ensure(sid, merge.seriesTitle || '未命名短剧', merge.cover || '', merge.startTime || 0);
       group.merges.push(merge);
     }
 

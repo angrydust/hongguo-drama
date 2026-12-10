@@ -219,6 +219,20 @@ const runningMerge = () => ({ id: 'm', seriesId: 'A', status: 'running', total: 
     ui.unmount();
   });
 
+  await test('completed merge retains series cover after source episode tasks are deleted', async () => {
+    const merged = {
+      id: 'm-cover', seriesId: 'C', seriesTitle: '封面剧 C', cover: 'https://example.invalid/cover-c.jpg',
+      status: 'completed', output: '/tmp/C.mp4', outputName: '封面剧 C.mp4', total: 80, startTime: 20,
+    };
+    const ui = mount({
+      getDownloadTasks: async () => [],
+      getMergeTasks: async () => [merged],
+    });
+    await ui.flush();
+    assert.ok(ui.find(n => n.type === 'img' && n.props.src === 'https://example.invalid/cover-c.jpg'), 'merged series card must display cover image');
+    ui.unmount();
+  });
+
   console.log(`${passed}/${passed + failures} download manager checks passed`);
   process.exitCode = failures ? 1 : 0;
 })();

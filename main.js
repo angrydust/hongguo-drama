@@ -2772,7 +2772,14 @@ ipcMain.handle('open-episode-external', async (_event, seriesId, vidIndex) => {
   }
 });
 
-ipcMain.handle('get-merge-tasks', async () => mergeTasks.map(({ child, ...rest }) => rest));
+ipcMain.handle('get-merge-tasks', async () => mergeTasks.map(({ child, ...rest }) => {
+  if (rest.cover) return rest;
+  const sid = String(rest.seriesId || '');
+  const cover = seriesRegistry.find(s => String(s.series_id) === sid)?.cover
+    || downloadTasks.find(t => String(t.hongguoInfo?.series_id) === sid && t.videoInfo?.cover)?.videoInfo?.cover
+    || '';
+  return cover ? { ...rest, cover } : rest;
+}));
 
 function seriesDownloadDir(root, seriesId, seriesTitle) {
   const title = sanitizeFolderName(seriesTitle) || '未命名短剧';
@@ -3405,6 +3412,7 @@ async function startMergeSeries(seriesId, outputName, options = {}) {
     const sid = String(seriesId);
     const entry = seriesRegistry.find(s => String(s.series_id) === sid);
     const seriesTitle = entry?.series_title || downloadTasks.find(t => String(t.hongguoInfo?.series_id) === sid)?.hongguoInfo.series_title || '未命名短剧';
+    const seriesCover = entry?.cover || downloadTasks.find(t => String(t.hongguoInfo?.series_id) === sid && t.videoInfo?.cover)?.videoInfo?.cover || '';
     const { dir, ordered } = collectSeriesEpisodeFiles(sid, seriesTitle);
     if (!ordered.length) return { success: false, error: '该剧还没有已下载完成的分集' };
     const mergedPaths = new Set(ordered.map(episode => episode.path));
@@ -3460,7 +3468,7 @@ async function startMergeSeries(seriesId, outputName, options = {}) {
     for (let number = 2; fs.existsSync(output); number++) output = path.join(outDir, `${baseName} (${number}).mp4`);
     const totalBytes = ordered.reduce((sum, e) => sum + fs.statSync(e.path).size, 0);
     const id = 'merge_' + randomUUID();
-    const task = { id, seriesId: sid, seriesTitle, output, outputName: path.basename(output), total: ordered.length,
+    const task = { id, seriesId: sid, seriesTitle, cover: seriesCover, output, outputName: path.basename(output), total: ordered.length,
       deleteSourcesAfterMerge: options?.deleteSources === true,
       autoMerge: options?.autoMerge === true,
       done: 0, checked: 0, progress: 0, status: 'running', stage: 'checking', stageText: '检查分集', totalBytes,
