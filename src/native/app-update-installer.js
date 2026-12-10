@@ -25,13 +25,20 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
     if (state.status !== 'downloading' || operationGeneration !== generation || !isEnabled()) return;
     if (typeof info?.downloadedFile === 'string' && info.downloadedFile) downloadedFile = info.downloadedFile;
   });
-  updater.on('error', () => {
+  const formatDownloadError = err => {
+    const raw = String(err?.message || err || '');
+    if (/404|Cannot find latest(?:-[a-z]+)?\.yml/i.test(raw)) {
+      return '新版本安装包尚未上传完成，请稍后重试或前往发布页查看。';
+    }
+    return '更新下载或校验失败，请检查网络后重试。';
+  };
+  updater.on('error', err => {
     if (!['checking', 'downloading', 'installing'].includes(state.status) || !isEnabled()) return;
     clearNativeInstall();
     nativeReadyVersion = null;
     update({ status: 'error', error: state.status === 'installing'
       ? '安装更新失败，当前版本仍可使用。请重试或前往发布页下载安装。'
-      : '更新下载或校验失败，请检查网络后重试。' });
+      : formatDownloadError(err) });
   });
   function cancel() {
     generation++;
@@ -73,10 +80,10 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
         // Only this operation's verified completion can make the update installable.
         update({ status: 'downloaded', percent: 100, error: '', downloaded: true });
         return { success: true, state: getState() };
-      } catch (_) {
+      } catch (err) {
         if (request !== generation || !isEnabled()) return fail('更新已取消。');
         downloadedFile = '';
-        update({ status: 'error', error: '更新下载或校验失败，请检查网络后重试。' });
+        update({ status: 'error', error: formatDownloadError(err) });
         return fail(state.error);
       }
     })().finally(() => { operation = null; cancellationToken = null; });

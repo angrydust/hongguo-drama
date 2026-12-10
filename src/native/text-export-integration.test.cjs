@@ -40,7 +40,7 @@ function fixture(t, exporter = async () => ({ comments: { ok: 1, fail: 0, skippe
 test('text export follows an existing task destination after settings change', async t => {
   const h = fixture(t);
   const oldFile = path.join(h.root, 'old', 'original-name.mp4');
-  h.context.existingTask = { id: 'old', type: 'hongguo', status: 'pending', downloadQuality: 'auto', savePath: oldFile,
+  h.context.existingTask = { id: 'old', type: 'hongguo', status: 'pending', downloadQuality: '1080p', savePath: oldFile,
     customDir: path.dirname(oldFile), hongguoInfo: { series_id: sid, vid, vid_index: 1 } };
   h.run('downloadTasks = [existingTask]; downloadQueue = [existingTask];');
   h.setSettings({ root: path.join(h.root, 'new'), name_format: '剧名 集数 标题' });

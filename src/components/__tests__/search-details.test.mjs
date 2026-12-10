@@ -217,7 +217,7 @@ test('a stale batch download success does not close a newer drawer or navigate',
   await card('剧1').props.onClick();
   await tick(); await tick();
   page.render();
-  const download = () => page.find(node => node.type === 'button' && node.children?.some(c => c === '下载选中 (1)'));
+  const download = () => page.find(node => node.type === 'button' && node.children?.some(c => typeof c === 'string' && c.includes('下载整部剧')));
   assert.ok(download(), 'download button rendered');
   const submitted = download().props.onClick();
   await card('剧2').props.onClick();

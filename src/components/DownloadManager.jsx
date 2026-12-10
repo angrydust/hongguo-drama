@@ -65,6 +65,7 @@ function DownloadManager({ onNavigate, active = true }) {
   const activeRef = useRef(active);
   activeRef.current = active;
   const requests = useRef({ tasks: 0, queue: 0, merges: 0 });
+  const refreshInFlightRef = useRef(false);
 
   const showToast = useCallback((text, type = 'success') => {
     setToast({ text, type });
@@ -78,6 +79,7 @@ function DownloadManager({ onNavigate, active = true }) {
 
   const refresh = useCallback(async (verifyFiles = false) => {
     const request = ++requests.current.tasks;
+    refreshInFlightRef.current = true;
     try {
       const list = await window.electronAPI.getDownloadTasks({ verifyFiles });
       if (!activeRef.current || request !== requests.current.tasks) return;
@@ -86,6 +88,8 @@ function DownloadManager({ onNavigate, active = true }) {
       setLoadError('');
     } catch (error) {
       if (activeRef.current && request === requests.current.tasks) setLoadError(error.message || '下载任务读取失败，请重试');
+    } finally {
+      if (request === requests.current.tasks) refreshInFlightRef.current = false;
     }
   }, []);
 
@@ -175,10 +179,15 @@ function DownloadManager({ onNavigate, active = true }) {
       }),
     ];
 
+    const pollTimer = setInterval(() => {
+      if (!refreshInFlightRef.current) refresh();
+    }, 10000);
+
     return () => {
       clearTimeout(verifyTimer);
       clearTimeout(batchTimer);
       clearTimeout(mergeTimer);
+      clearInterval(pollTimer);
       cleanups.forEach((off) => { if (typeof off === 'function') off(); });
     };
   }, [active, refresh, loadQueue, loadMergeTasks, showToast]);
@@ -402,7 +411,8 @@ function DownloadManager({ onNavigate, active = true }) {
   const openGroupFolder = async (group) => {
     try {
       if (group.latestMerge?.status === 'completed' && group.latestMerge.output) {
-        await window.electronAPI.showInFolder(group.latestMerge.output);
+        const res = await window.electronAPI.showInFolder(group.latestMerge.output);
+        if (res && !res.success) showToast(res.error || '打开文件夹失败', 'error');
         return;
       }
       const anyTask = group.tasks.find(item => item.status === 'completed') || group.tasks[0];
@@ -446,7 +456,7 @@ function DownloadManager({ onNavigate, active = true }) {
   const completedGroupCount = seriesGroups.filter(g => g.status === 'completed').length;
   const failedGroupCount = seriesGroups.filter(g => g.status === 'failed').length;
   const hasRunning = tasks.some(item => item.status === 'downloading' || item.status === 'pending' || isWaitingRetry(item));
-  const hasStopped = tasks.some(item => item.status === 'stopped' || item.status === 'failed');
+  const hasResumable = tasks.some(item => item.status === 'stopped' || item.status === 'failed' || item.status === 'pending');
 
   return (
     <div className="dm-container">
@@ -464,16 +474,12 @@ function DownloadManager({ onNavigate, active = true }) {
       </div>
 
       <div className="dm-toolbar">
-        {hasStopped && (
-          <button className="btn btn-primary" onClick={resumeAll}>
-            <Play size={15} />{t("全部开始")}
-          </button>
-        )}
-        {hasRunning && (
-          <button className="btn btn-danger-solid" onClick={pauseAll}>
-            <Pause size={15} />{t("全部暂停")}
-          </button>
-        )}
+        <button className="btn btn-primary" disabled={!hasResumable} onClick={resumeAll}>
+          <Play size={15} />{t("全部开始")}
+        </button>
+        <button className="btn btn-danger-solid" disabled={!hasRunning} onClick={pauseAll}>
+          <Pause size={15} />{t("全部暂停")}
+        </button>
         {allRetryableIds.length > 0 && (
           <button className="btn btn-outline" onClick={() => retryTasksList(allRetryableIds)}>
             <RefreshCw size={15} />{t("重试全部失败 (")}{allRetryableIds.length})

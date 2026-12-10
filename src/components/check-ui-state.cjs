@@ -741,15 +741,13 @@ async function mount(file, api, props = {}, storage = null) {
     ui.button('获取剧集').props.onClick(); await ui.flush(); oldSearchResult(detail('A')); ui.render();
     assert.ok(ui.text().includes('《B》')); assert.ok(!ui.text().includes('《A》')); ui.unmount();
   });
-  await test('download includes App fallback episodes by default and bounds enormous ranges', async () => {
+  await test('download includes App fallback episodes by default for whole-series download', async () => {
     const data = detail('A'); data.web_accessible_episodes = 1; data.episodes[0].web_available = true; data.episodes[1].web_available = false;
     const ui = await mount('HongguoDownload', {});
     ui.find(n => n.props.onSelectSeries).props.onSelectSeries(data); ui.render();
-    assert.ok(ui.button('下载选中集数 (2/2)'), 'web-unavailable episodes remain selected for the App fallback');
+    assert.ok(ui.button('下载整部剧 (2 集)'), 'web-unavailable episodes remain included for the App fallback');
     assert.ok(ui.text().includes('网页源提供前 1 集，后续集数自动尝试 App 片源'));
-    ui.find(n => n.props['aria-label'] === '选择集数范围').props.onChange({ target: { value: '1-999999999' } }); ui.render();
-    vm.runInNewContext('apply()', { apply: ui.button('应用').props.onClick }, { timeout: 100 }); ui.render();
-    assert.ok(ui.button('下载选中集数 (2/2)'), 'manual selection must keep the API fallback available'); ui.unmount();
+    ui.unmount();
   });
   await test('reselecting active search tab preserves pending search selection', async () => {
     const ui = await mount('HongguoDownload', {});
@@ -1431,16 +1429,13 @@ async function mount(file, api, props = {}, storage = null) {
     ui.find(n => n.props['aria-label'] === '短剧来源').props.onChange({ target: { value: 'hongguo' } }); ui.render();
     pick.resolve(ok(detail('X'))); await ui.flush(); assert.equal(picked.length, 0); assert.equal(calls[0].source, 'hongguo'); ui.unmount();
   });
-  await test('xifan locked episodes are excluded from every download selection', async () => {
+  await test('xifan locked episodes are excluded from whole-series download', async () => {
     const data = detail('xifan:test:A'); data.episodes[0].locked = true; let submitted;
     const ui = await mount('HongguoDownload', { hongguoDownloadBatch: async p => { submitted = p; return { success: true, count: p.episodes.length }; } });
     ui.find(n => n.props.onSelectSeries).props.onSelectSeries(data); ui.render();
-    assert.ok(ui.button('下载选中集数 (1/2)'), 'default must exclude locked');
-    for (const label of ['全选', '前 10 集', '前 30 集', '后 30 集']) { ui.button(label).props.onClick(); ui.render(); assert.ok(ui.button('下载选中集数 (1/2)'), label); }
-    ui.button('反选').props.onClick(); ui.render(); assert.ok(ui.button('下载选中集数 (0/2)'));
-    ui.find(n => n.props['aria-label'] === '选择集数范围').props.onChange({ target: { value: '1-2' } }); ui.render(); ui.button('应用').props.onClick(); ui.render();
-    assert.ok(ui.button('下载选中集数 (1/2)')); assert.ok(ui.find(n => n.props.className?.startsWith('episode-card') && n.props.disabled));
-    await ui.button('下载选中集数').props.onClick(); assert.equal(submitted.episodes.length, 1); assert.equal(submitted.episodes[0].vid_index, 2); ui.unmount();
+    assert.ok(ui.button('下载整部剧 (1 集)'), 'whole-series download must exclude locked episodes');
+    assert.ok(ui.find(n => n.props.className?.startsWith('episode-card') && n.props.disabled));
+    await ui.button('下载整部剧').props.onClick(); assert.equal(submitted.episodes.length, 1); assert.equal(submitted.episodes[0].vid_index, 2); ui.unmount();
   });
   const textExportFixture = async (api = {}, seriesId = '7503745441910017049') => {
     let listener, unsubscribed = false;
@@ -1463,7 +1458,7 @@ async function mount(file, api, props = {}, storage = null) {
   await test('HongguoDownload text export completion before response stays completed', async () => {
     const pending = deferred(); let request;
     const f = await textExportFixture({ hongguoDownloadBatch: payload => { request = payload; return pending.promise; } });
-    const submit = f.ui.button('下载选中集数').props.onClick(); f.ui.render();
+    const submit = f.ui.button('下载整部剧').props.onClick(); f.ui.render();
     assert.match(request.requestId || '', /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i, 'each submission needs a UUID');
     assert.ok(f.ui.text().includes('正在后台导出'), 'pending must be visible before the response');
     f.emit(request); assert.ok(f.ui.text().includes('评论 2'));
@@ -1473,7 +1468,7 @@ async function mount(file, api, props = {}, storage = null) {
   });
   await test('HongguoDownload text export snapshot keeps failures and partial after checkbox changes', async () => {
     const f = await textExportFixture();
-    await f.ui.button('下载选中集数').props.onClick(); await f.ui.flush();
+    await f.ui.button('下载整部剧').props.onClick(); await f.ui.flush();
     f.check('评论', false); f.check('弹幕', true);
     f.emit(f.requests[0], { comments: { ok: 1, fail: 1, skipped: 0, partial: 1 }, danmaku: { ok: 0, fail: 0, skipped: 0, partial: 0 } });
     assert.ok(f.ui.text().includes('评论 1')); assert.ok(f.ui.text().includes('失败1')); assert.ok(f.ui.text().includes('部分1'));
@@ -1481,7 +1476,7 @@ async function mount(file, api, props = {}, storage = null) {
   });
   await test('HongguoDownload text export distinguishes empty files from actual content', async () => {
     const f = await textExportFixture({ getSettings: async () => ({ export_text: { danmaku: true } }) });
-    await f.ui.button('下载选中集数').props.onClick(); await f.ui.flush();
+    await f.ui.button('下载整部剧').props.onClick(); await f.ui.flush();
     f.emit(f.requests[0], { danmaku: { ok: 2, fail: 0, skipped: 0, partial: 0, items: 0, empty: 2 } });
     assert.ok(f.ui.text().includes('0 条'));
     assert.ok(f.ui.text().includes('空数据2份'));
@@ -1489,8 +1484,8 @@ async function mount(file, api, props = {}, storage = null) {
   });
   await test('HongguoDownload text export ignores older requestId for the same series', async () => {
     const f = await textExportFixture();
-    await f.ui.button('下载选中集数').props.onClick(); await f.ui.flush();
-    await f.ui.button('下载选中集数').props.onClick(); await f.ui.flush();
+    await f.ui.button('下载整部剧').props.onClick(); await f.ui.flush();
+    await f.ui.button('下载整部剧').props.onClick(); await f.ui.flush();
     assert.ok(f.requests[0].requestId); assert.notEqual(f.requests[0].requestId, f.requests[1].requestId);
     f.emit(f.requests[0], { failed: true, error: '旧任务失败' });
     assert.ok(f.ui.text().includes('正在后台导出')); assert.ok(!f.ui.text().includes('旧任务失败'));
@@ -1499,7 +1494,7 @@ async function mount(file, api, props = {}, storage = null) {
   });
   await test('HongguoDownload text export labels source unavailable separately from empty and failure', async () => {
     const f = await textExportFixture();
-    await f.ui.button('下载选中集数').props.onClick(); await f.ui.flush();
+    await f.ui.button('下载整部剧').props.onClick(); await f.ui.flush();
     f.emit(f.requests[0], { comments: { ok: 0, fail: 0, skipped: 0, partial: 0, items: 0, empty: 0, unavailable: 2 } });
     const note = f.ui.find(n => n.props.className === 'batch-export-note' && n.props.role === 'status').children.join('');
     assert.ok(note.includes('来源未开放2集'));
@@ -1509,7 +1504,7 @@ async function mount(file, api, props = {}, storage = null) {
   });
   await test('HongguoDownload text export ignores late results after changing series', async () => {
     const f = await textExportFixture();
-    await f.ui.button('下载选中集数').props.onClick(); await f.ui.flush();
+    await f.ui.button('下载整部剧').props.onClick(); await f.ui.flush();
     f.select('7503745441910017050'); f.emit(f.requests[0], { failed: true, error: '前剧失败' });
     assert.ok(!f.ui.text().includes('前剧失败')); assert.ok(!f.ui.text().includes('正在后台导出'));
     f.select(f.requests[0].seriesId); f.emit(f.requests[0]); assert.ok(!f.ui.text().includes('评论 2')); f.ui.unmount();
@@ -1526,29 +1521,28 @@ async function mount(file, api, props = {}, storage = null) {
   await test('HongguoDownload text export is hidden and disabled for non Hongguo sources', async () => {
     const f = await textExportFixture({}, 'xifan:test:A');
     assert.ok(!f.ui.find(n => n.props.type === 'checkbox' && n.props['aria-label'] === '评论'));
-    await f.ui.button('下载选中集数').props.onClick(); await f.ui.flush();
+    await f.ui.button('下载整部剧').props.onClick(); await f.ui.flush();
     assert.deepEqual(JSON.parse(JSON.stringify(f.requests[0].export)), { danmaku: false, comments: false, reviews: false });
     assert.ok(!f.ui.text().includes('正在后台导出')); f.ui.unmount();
   });
   for (const rejected of [false, true]) await test(`HongguoDownload text export preference save ${rejected ? 'rejection' : 'failure'} does not claim video failure`, async () => {
     const f = await textExportFixture({ saveSettings: async () => { if (rejected) throw new Error('磁盘不可写'); return { success: false, error: '磁盘不可写' }; } });
-    await f.ui.button('下载选中集数').props.onClick(); await f.ui.flush();
-    assert.ok(f.ui.text().includes('已成功将 2 集提交')); assert.ok(f.ui.text().includes('导出选项未保存')); assert.ok(f.ui.text().includes('磁盘不可写'));
+    await f.ui.button('下载整部剧').props.onClick(); await f.ui.flush();
+    assert.ok(f.ui.text().includes('2 集）提交至下载队列')); assert.ok(f.ui.text().includes('导出选项未保存')); assert.ok(f.ui.text().includes('磁盘不可写'));
     assert.ok(!f.ui.text().includes('提交下载异常')); f.emit(f.requests[0]); assert.ok(f.ui.text().includes('评论 2')); f.ui.unmount();
   });
   await test('HongguoDownload text export failed submission clears pending and does not save preferences', async () => {
     const f = await textExportFixture({ hongguoDownloadBatch: async () => ({ success: false, error: '无法加入队列' }) });
-    await f.ui.button('下载选中集数').props.onClick(); await f.ui.flush();
+    await f.ui.button('下载整部剧').props.onClick(); await f.ui.flush();
     assert.ok(f.ui.text().includes('无法加入队列')); assert.ok(!f.ui.text().includes('正在后台导出')); assert.equal(f.saved.length, 0); f.ui.unmount();
   });
-  await test('xifan browse locks selection and starts the first unlocked episode', async () => {
+  await test('xifan browse excludes locked episodes and starts the first unlocked episode', async () => {
     const data = detail('X'); data.episodes[0].locked = true; let played, submitted;
     const ui = await mount('Browse', { getSeriesList: async () => [], browseCategories: async () => [], browseList: async () => ({ success: true, results: [{ series_id: 'X', series_title: 'X' }] }), searchResolve: async () => ok(data), getSeriesEpisodes: async () => ok(data), playSeries: async p => { played = p; return { success: false }; }, hongguoDownloadBatch: async p => { submitted = p; return { success: false }; } });
     await ui.flush(); ui.find(n => n.props.className === 'browse-card').props.onClick(); await ui.flush();
-    assert.ok(ui.button('下载选中 (1)')); ui.button('全选').props.onClick(); ui.render(); assert.ok(ui.button('下载选中 (1)'));
-    ui.find(n => n.props['aria-label'] === '选择集数范围').props.onChange({ target: { value: '1-2' } }); ui.render(); ui.button('应用').props.onClick(); ui.render(); assert.ok(ui.button('下载选中 (1)'));
+    assert.ok(ui.button('下载整部剧 (1 集)'));
     await ui.button('立即播放').props.onClick(); assert.equal(played.vidIndex, 2);
-    await ui.button('下载选中').props.onClick(); assert.equal(submitted.episodes.length, 1); assert.equal(submitted.episodes[0].vid_index, 2); ui.unmount();
+    await ui.button('下载整部剧').props.onClick(); assert.equal(submitted.episodes.length, 1); assert.equal(submitted.episodes[0].vid_index, 2); ui.unmount();
   });
   await test('xifan player skips locked episodes in auto next and download missing', async () => {
     const data = detail('X'); data.total = 3; data.episodes.push(episode(3)); data.episodes[1].locked = true;
@@ -1594,7 +1588,7 @@ async function mount(file, api, props = {}, storage = null) {
     ui.find(n => n.props.onSelectSeries).props.onSelectSeries(detail('A')); ui.render();
     assert.ok(ui.find(n => n.props.onSelectSeries), 'search results must survive selecting a series');
     ui.button('搜索剧集').props.onClick(); ui.render();
-    assert.ok(ui.button('下载选中集数 (2/2)'), 'episode selection must survive returning to search');
+    assert.ok(ui.button('下载整部剧 (2 集)'), 'selected series must survive returning to search');
     ui.unmount();
   });
   await test('search keyboard ignores IME confirmation and duplicate Enter', async () => {
@@ -1621,18 +1615,19 @@ async function mount(file, api, props = {}, storage = null) {
     input().props.onKeyDown({ key: 'Enter', preventDefault() {} }); input().props.onKeyDown({ key: 'Enter', preventDefault() {} });
     assert.equal(calls, 1); pending.resolve(ok(detail('A'))); await ui.flush(); ui.unmount();
   });
-  for (const file of ['HongguoDownload', 'Browse']) await test(`${file} range accepts Chinese separators and rejects partial numbers without changing selection`, async () => {
+  for (const file of ['HongguoDownload', 'Browse']) await test(`${file} episode click plays selected episode while download submits whole series`, async () => {
     const data = detail('range'); data.total = 3; data.episodes.push(episode(3));
-    const ui = await mount(file, { getSeriesList: async () => [], browseCategories: async () => [], browseList: async () => ({ success: true, results: [{ series_id: 'range', series_title: 'range' }] }), searchResolve: async () => ok(data), getSeriesEpisodes: async () => ok(data) });
+    let played, submitted;
+    const ui = await mount(file, { getSeriesList: async () => [], browseCategories: async () => [], browseList: async () => ({ success: true, results: [{ series_id: 'range', series_title: 'range' }] }), searchResolve: async () => ok(data), getSeriesEpisodes: async () => ok(data), playSeries: async p => { played = p; return { success: true }; }, hongguoDownloadBatch: async p => { submitted = p; return { success: true, count: p.episodes.length }; } });
     if (file === 'Browse') { await ui.flush(); ui.find(n => n.props.className === 'browse-card').props.onClick(); await ui.flush(); }
     else { ui.find(n => n.props.onSelectSeries).props.onSelectSeries(data); ui.render(); }
-    const input = () => ui.find(n => n.props['aria-label'] === '选择集数范围');
-    input().props.onChange({ target: { value: '1，3' } }); ui.render(); ui.button('应用').props.onClick(); ui.render();
-    const selected = () => ui.nodes().filter(n => n.props['aria-pressed'] === true && /episode-card|ep-chip/.test(n.props.className || '')).length;
-    assert.equal(selected(), 2, 'Chinese commas must select both episodes');
-    input().props.onChange({ target: { value: '2oops' } }); ui.render(); ui.button('应用').props.onClick(); ui.render();
-    assert.equal(selected(), 2, 'invalid input must preserve selection');
-    assert.ok(ui.find(n => n.props.role === 'alert'), 'invalid range needs visible feedback'); ui.unmount();
+    const epButtons = ui.nodes().filter(n => n.type === 'button' && /episode-card|ep-chip/.test(n.props.className || ''));
+    assert.equal(epButtons.length, 3, 'all three episodes must be rendered for playback selection');
+    await epButtons[2].props.onClick();
+    assert.equal(played?.vidIndex, 3, 'clicking episode 3 must play episode 3');
+    await ui.button('下载整部剧 (3 集)').props.onClick();
+    assert.equal(submitted?.episodes?.length, 3, 'whole-series download must submit all playable episodes');
+    ui.unmount();
   });
   await test('proxy test ignores results after the draft changes or closes', async () => {
     const pending = deferred();

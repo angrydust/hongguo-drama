@@ -1,7 +1,7 @@
 import { t, useLanguage } from './i18n';
 // 红果短剧：版本及发行状态见 package.json 和 docs/release-6.4.md。
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
-import { Film, Download, Settings, Play, Home, Search, Clock, User, Moon, Sun } from './components/icons';
+import { Film, Download, Settings, Play, Home, Search, Clock, User, Moon, Sun, RefreshCw } from './components/icons';
 import HongguoDownload from './components/HongguoDownload';
 import DownloadManager from './components/DownloadManager';
 import SettingsPage from './components/Settings';
@@ -252,6 +252,19 @@ export default function App({ platformPages = {} }) {
             aria-current={page === 'settings' ? 'page' : undefined} onClick={() => navigate('settings')}>
             <Settings size={19} /><span>{t("设置")}</span>
           </button>
+          {!mobile && !appInfo?.preview && (
+            <button
+              className="sidebar-item"
+              type="button"
+              onClick={() => {
+                if (typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+                  window.dispatchEvent(new Event('hongguo-check-app-update'));
+                }
+              }}
+            >
+              <RefreshCw size={18} /><span>{t("检查更新")}</span>
+            </button>
+          )}
           <div className="footer-note"><span>{t(appInfo?.preview ? '功能预览' : '红果短剧')}</span><span>{t(appInfo?.version ? `v${appInfo.version.replace(/^(\d+\.\d+)\.0$/, '$1')}` : '')}</span></div>
         </div>
       </aside>

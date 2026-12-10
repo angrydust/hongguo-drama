@@ -628,14 +628,21 @@ function pumpQueue() {
     slots.forEach((index, order) => { downloadQueue[index] = episodes[order]; });
   }
   for (const task of downloadQueue) repairTaskDestination(task);
+  const cooldown = hongguoDownloadReadyAt - Date.now();
   while (activeDownloads < MAX_CONCURRENT_DOWNLOADS) {
-    const index = downloadQueue.findIndex(task => !runningDownloads.has(task.id) && !runningDownloadPaths.has(task.savePath));
+    const index = downloadQueue.findIndex(task => !runningDownloads.has(task.id) && !runningDownloadPaths.has(task.savePath)
+      && (cooldown <= 0 || !/^\d{1,30}$/.test(String(task.hongguoInfo?.vid || ''))));
     if (index < 0) break;
     const [task] = downloadQueue.splice(index, 1);
     runningDownloads.add(task.id);
     runningDownloadPaths.add(task.savePath);
     activeDownloads++;
     downloadRuns.set(task.id, runTask(task));
+  }
+  if (activeDownloads < MAX_CONCURRENT_DOWNLOADS && cooldown > 0
+    && downloadQueue.some(task => /^\d{1,30}$/.test(String(task.hongguoInfo?.vid || '')))) {
+    downloadQueueTimer = setTimeout(pumpQueue, cooldown);
+    downloadQueueTimer.unref?.();
   }
 }
 
@@ -985,7 +992,7 @@ async function executeHongguoDownload(task) {
     source.token.throwIfRequested();
     if (fs.existsSync(finalPath)) {
       if (!hasCompleteTaskFile(task)) throw new Error('已有本地文件不完整或路径冲突，文件已保留，请先自行检查或移除');
-      task.actualQuality = await verifyDownloadQuality(finalPath, allowLowerQuality ? 'auto' : quality, true);
+      task.actualQuality = await verifyDownloadQuality(finalPath, quality, true);
       source.token.throwIfRequested();
       await completeNasExports(task);
       source.token.throwIfRequested();
@@ -1026,7 +1033,7 @@ async function executeHongguoDownload(task) {
           finally { cached.disk.readers--; disposeOnlineDisk(cached); }
         } else await fsp.writeFile(tmpPath, cached.buffer, { mode: 0o600 });
         source.token.throwIfRequested();
-        try { task.actualQuality = await verifyDownloadQuality(tmpPath, allowLowerQuality ? 'auto' : quality, false, true, source.token); }
+        try { task.actualQuality = await verifyDownloadQuality(tmpPath, quality, false, true, source.token); }
         catch (_) {
           source.token.throwIfRequested();
           rejectedCaches.add(cached);
@@ -3306,12 +3313,12 @@ function drainAutoMergeQueue() {
           seriesId: nextSid,
           seriesTitle: title,
         });
-        setImmediate(drainAutoMergeQueue);
+        setTimeout(drainAutoMergeQueue, 0);
       }
     }).catch((error) => {
       autoMergeSeries.delete(nextSid);
       console.error('[Merge] 自动合并启动异常:', error.message);
-      setImmediate(drainAutoMergeQueue);
+      setTimeout(drainAutoMergeQueue, 0);
     });
     break;
   }
@@ -3453,7 +3460,7 @@ async function startMergeSeries(seriesId, outputName, options = {}) {
             });
           }
         }
-        setImmediate(drainAutoMergeQueue);
+        setTimeout(drainAutoMergeQueue, 0);
       }
     })().catch(error => console.error('[Merge] 任务通知失败:', error.message)).finally(() => mergeRuns.delete(id));
     mergeRuns.set(id, run);
@@ -3639,6 +3646,7 @@ async function requestMedia(playInfo, options = {}) {
     ? require('./src/native/dramabox').mediaRequestOptions(url.href)
     : {
         ...require('./src/native/web-media-guard').webMediaRequestOptions(url.href),
+        ...(String(playInfo.vid).startsWith('custom:') ? { proxy: false } : {}),
       };
   const config = { method: 'GET', url: url.href, responseType: 'stream', timeout: 60000, ...options,
     ...safeNetwork,
@@ -4838,11 +4846,11 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
   const nasReady = new Set();
   for (const ep of episodes) {
     const dup = downloadTasks.find(t => String(t.hongguoInfo?.vid) === String(ep.vid));
-    if (dup && ['pending', 'downloading'].includes(dup.status) && !autoMerge && normalizeDownloadQuality(dup.downloadQuality) !== downloadQuality) {
+    if (dup && ['pending', 'downloading'].includes(dup.status) && normalizeDownloadQuality(dup.downloadQuality) !== downloadQuality) {
       throw new Error('同一集已有其他清晰度的下载任务，请先停止该任务再重新选择');
     }
     if (dup?.status === 'completed' && hasCompleteTaskFile(dup)) {
-      dup.actualQuality = await verifyDownloadQuality(dup.savePath, autoMerge ? 'auto' : downloadQuality, true);
+      dup.actualQuality = await verifyDownloadQuality(dup.savePath, downloadQuality, true);
     }
     if (nasDestination) {
       const finalPath = path.join(nasDestination.directory, nasEpisodeFilename(nasDestination, ep));
@@ -5096,7 +5104,7 @@ ipcMain.handle('hongguo-download-batch', async (event, payload) => {
     }
     const sid = String(seriesId || '');
     if (autoMerge && sid) autoMergeSeries.add(sid);
-    const count = await enqueueEpisodes({ seriesId, seriesTitle, episodes, quality: quality || '1080p', autoMerge: !!autoMerge });
+    const count = await enqueueEpisodes({ seriesId, seriesTitle, episodes, quality, autoMerge: !!autoMerge });
     if (autoMerge && sid) maybeTriggerAutoMerge(sid);
     const kinds = normalizeTextExportKinds(exportKinds);
     const exportRequested = /^\d{6,30}$/.test(String(seriesId)) && Object.values(kinds).some(Boolean);

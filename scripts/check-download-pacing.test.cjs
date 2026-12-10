@@ -33,10 +33,12 @@ function fixture(concurrency = 1) {
     };
 }
 
-test('a finished Hongguo download leaves one second before replacement even if the queue is pumped again', async () => {
-    const h = fixture(); h.add('1'); h.add('2'); h.pump(); await h.finish(0);
-    assert.deepEqual(h.started, ['1']); h.pump(); await h.advance(999); assert.deepEqual(h.started, ['1']);
-    await h.advance(1); assert.deepEqual(h.started, ['1', '2']); await h.finish(1);
+test('a finished Hongguo download immediately starts the next queued episode (sliding window)', async () => {
+    const h = fixture(); h.add('1'); h.add('2'); h.pump();
+    assert.deepEqual(h.started, ['1']);
+    await h.finish(0);
+    assert.deepEqual(h.started, ['1', '2']);
+    await h.finish(1);
 });
 
 test('resume orders episodes within the existing series slots instead of reversing the whole queue', () => {
@@ -91,20 +93,26 @@ test('a failed resume persistence restores the queue before any sorted work star
 
 test('source cooldown keeps transfer concurrency and does not stall another source', async () => {
     const h = fixture(2); h.add('1'); h.add('2'); h.add('3'); h.add('x', 'xifan:1'); h.pump();
-    assert.deepEqual(h.started, ['1', '2']); await h.finish(0);
+    assert.deepEqual(h.started, ['1', '2']);
+    vm.runInContext('hongguoDownloadReadyAt = 11000', h.context);
+    await h.finish(0);
     assert.deepEqual(h.started, ['1', '2', 'x']); await h.finish(2);
     await h.advance(1000); assert.deepEqual(h.started, ['1', '2', 'x', '3']);
     await h.finish(1); await h.finish(3);
 });
 
 test('a pending download paused during cooldown cannot be revived by its timer', async () => {
-    const h = fixture(); h.add('1'); h.add('2'); h.pump(); await h.finish(0);
+    const h = fixture(); h.add('1'); h.add('2'); h.pump();
+    vm.runInContext('hongguoDownloadReadyAt = 11000', h.context);
+    await h.finish(0);
     h.context.downloadQueue[0].status = 'stopped'; await h.advance(1000);
     assert.deepEqual(h.started, ['1']);
 });
 
 test('quitting clears the scheduler timer without starting waiting work', async () => {
-    const h = fixture(); h.add('1'); h.add('2'); h.pump(); await h.finish(0);
+    const h = fixture(); h.add('1'); h.add('2'); h.pump();
+    vm.runInContext('hongguoDownloadReadyAt = 11000', h.context);
+    await h.finish(0);
     h.context.quitCleanup = Promise.resolve(); h.pump(); await h.advance(1000);
     assert.deepEqual(h.started, ['1']); assert.equal(h.timers.every(timer => timer.cleared), true);
 });

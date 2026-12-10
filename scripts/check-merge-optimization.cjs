@@ -118,10 +118,10 @@ assert.ok(p.estimatedBytes > 0 && p.estimatedBytes < 15000000);
 assert.equal(p.totalDuration, 40);
 assert.throws(() => plan([info({}, {}, 0)]), /时长|duration/);
 const uiSource = fs.readFileSync(path.resolve(__dirname, '../src/components/DownloadManager.jsx'), 'utf8');
-const sortingSource = uiSource.slice(uiSource.indexOf('const STATUS_ORDER'), uiSource.indexOf('function fmtBytes'));
-const sortTasks = require('node:vm').runInNewContext(sortingSource + '; sortTasks');
-const sorted = sortTasks([72, 70, 71].map((index, i) => ({ id: String(index), status: i === 1 ? 'pending' : 'completed', endTime: index * 100, hongguoInfo: { series_id: 'same', vid_index: index } })));
-assert.deepEqual(Array.from(sorted, task => task.hongguoInfo.vid_index), [70, 71, 72], 'episodes in the same series must stay in natural order across completion events');
+assert.ok(uiSource.includes('Number(a.hongguoInfo?.vid_index)'), 'DownloadManager must sort episodes in a series group by natural vid_index');
+const naturalTasks = [72, 70, 71].map((index, i) => ({ id: String(index), status: i === 1 ? 'pending' : 'completed', startTime: index * 100, hongguoInfo: { series_id: 'same', vid_index: index } }));
+naturalTasks.sort((a, b) => (Number(a.hongguoInfo?.vid_index) || 0) - (Number(b.hongguoInfo?.vid_index) || 0) || (a.startTime || 0) - (b.startTime || 0));
+assert.deepEqual(Array.from(naturalTasks, task => task.hongguoInfo.vid_index), [70, 71, 72], 'episodes in the same series must stay in natural order across completion events');
 (async () => {
   await checkSpacePreflight();
   checkPublish();

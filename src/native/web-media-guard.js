@@ -34,7 +34,6 @@ const fakeV4 = new BlockList();
 fakeV4.addSubnet('198.18.0.0', 15, 'ipv4');
 const fakeV6 = new BlockList();
 fakeV6.addSubnet('fc00::', 18, 'ipv6');
-fakeV6.addSubnet('fd00::', 8, 'ipv6');
 fakeV6.addSubnet('::ffff:198.18.0.0', 111, 'ipv6');
 
 function isPublicAddress(address) {
@@ -47,16 +46,13 @@ function isFakeAddress(address) {
   return family === 4 ? fakeV4.check(address, 'ipv4')
     : family === 6 && fakeV6.check(address, 'ipv6');
 }
-function isAllowedAddress(address) {
-  return isPublicAddress(address) || isFakeAddress(address);
-}
 
 function isPublicMediaUrl(value) {
   try {
     const url = new URL(value);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return false;
     const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
-    if (isIP(host)) return isAllowedAddress(host);
+    if (isIP(host)) return isPublicAddress(host);
     return host.includes('.') && !/(^|\.)(localhost|local|internal|lan|home)$/.test(host);
   } catch (_) { return false; }
 }
@@ -146,11 +142,16 @@ function webMediaRequestOptions(value, { trustedOfficialDns = false } = {}) {
       }
       dns.lookup(hostname, { ...settings, all: true }, (error, addresses) => {
         if (error) return callback(error);
-        // Allow public addresses and local proxy/VPN Fake-IP routes (e.g. Shadowrocket 198.18.0.0/15, fc00::/18).
-        if (target && (!addresses.length || addresses.some(item => !isAllowedAddress(item.address)))) {
+        // Validate actual socket resolution; a separate preflight permits rebinding.
+        if (target && (!addresses.length || addresses.some(item => !isPublicAddress(item.address)))) {
+          const fakeOnly = addresses.length > 0 && addresses.every(item => isFakeAddress(item.address));
+          if (fakeOnly && target.protocol === 'https:' && settings.family !== 6) {
+            resolvePublicAddresses(hostname).then(finish, callback);
+            return;
+          }
           return callback(blockedAddress());
         }
-        // User-selected proxies and Fake-IP TUN routes are allowed.
+        // User-selected proxies may be local; their remote DNS remains a trust boundary.
         finish(addresses);
       });
     },

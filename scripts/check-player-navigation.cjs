@@ -49,7 +49,7 @@ console.log('PASS navigation: feed/library exclusivity without hidden playback r
   const { mount } = require('./check-player-resume.cjs');
   navigate('player');
   players()[0].props.onFloatingChange(true); render();
-  for (const page of ['download', 'manager', 'history', 'settings', 'feed']) {
+  for (const page of ['download', 'manager', 'calendar', 'settings', 'feed']) {
     navigate(page);
     assert.equal(players().length, 1, `${page} must retain the picture-in-picture player`);
     assert.equal(players()[0].props.active, false, 'background player must not capture page shortcuts');
