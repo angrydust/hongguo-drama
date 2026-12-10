@@ -977,11 +977,19 @@ async function executeHongguoDownload(task) {
       await checkNasDirectory(task.nasDestination);
     }
     else {
-      if (task.directoryIdentity) validateDirectoryIdentity(task.directoryIdentity, task.savePath || path.join(downloadDir, filename));
-      fs.mkdirSync(downloadDir, { recursive: true });
-      if (!task.directoryIdentity) {
+      let dirMissing = false;
+      try { fs.lstatSync(downloadDir); } catch (err) { dirMissing = err?.code === 'ENOENT'; }
+      if (dirMissing) {
+        fs.mkdirSync(downloadDir, { recursive: true });
         task.directoryIdentity = readDirectoryIdentity(downloadDir);
         if (downloadTasks.includes(task)) saveDownloadTasks();
+      } else {
+        if (task.directoryIdentity) validateDirectoryIdentity(task.directoryIdentity, task.savePath || path.join(downloadDir, filename));
+        fs.mkdirSync(downloadDir, { recursive: true });
+        if (!task.directoryIdentity) {
+          task.directoryIdentity = readDirectoryIdentity(downloadDir);
+          if (downloadTasks.includes(task)) saveDownloadTasks();
+        }
       }
     }
     // Recheck source access before reusing an existing third-party file or URL.
@@ -4935,6 +4943,15 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
       // 已停止或失败的重新入队
       if (dup.status === 'stopped' || dup.status === 'failed' || (dup.status === 'completed' && !hasCompleteTaskFile(dup))) {
         repairTaskDestination(dup);
+        if (!nasDestination && !dup.nasDestination) {
+          const dupDir = dup.customDir || (typeof dup.savePath === 'string' ? path.dirname(dup.savePath) : '');
+          if (dupDir && !fs.existsSync(dupDir)) {
+            fs.mkdirSync(dupDir, { recursive: true });
+            dup.directoryIdentity = readDirectoryIdentity(dupDir);
+          } else if (directoryIdentity && dup.directoryIdentity && dup.directoryIdentity.directory === directoryIdentity.directory && dup.directoryIdentity.device === directoryIdentity.device) {
+            dup.directoryIdentity = directoryIdentity;
+          }
+        }
         dup.status = 'pending';
         dup.cancelled = false;
         dup.progress = 0;
@@ -5798,6 +5815,19 @@ ipcMain.handle('retry-task', async (event, taskId) => {
   const snapshot = snapshotQueueTasks([task]);
   clearSourceRetry(task);
   repairTaskDestination(task);
+  if (!task.nasDestination) {
+    const targetDir = task.customDir || (typeof task.savePath === 'string' ? path.dirname(task.savePath) : '');
+    if (targetDir) {
+      let missing = false;
+      try { fs.lstatSync(targetDir); } catch (err) { missing = err?.code === 'ENOENT'; }
+      if (missing) {
+        try {
+          fs.mkdirSync(targetDir, { recursive: true });
+          task.directoryIdentity = readDirectoryIdentity(targetDir);
+        } catch (_) {}
+      }
+    }
+  }
 
   task.status = 'pending';
   task.progress = 0;
