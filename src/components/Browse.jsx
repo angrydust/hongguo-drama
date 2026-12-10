@@ -421,52 +421,29 @@ function Browse({ onNavigate, active = true }) {
     document.querySelector('.main-content:not([hidden])')?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // ===== 打开某部剧 =====
-  const openSeries = async (item, play = mobile) => {
-    setSelectingDownloads(false);
-    const request = ++detailRequest.current;
-    setDetailLoading(!play);
-    setOpeningId(play ? item.series_id : '');
-    setDetail(null);
-    setSelectedIdx(new Set());
-    setRangeInput('');
-    setRangeError('');
+  // ===== 一键整剧最高画质下载（完成后自动合并并通知） =====
+  const downloadSeries = async (item) => {
+    if (!item?.series_id || openingId) return;
+    setOpeningId(String(item.series_id));
     try {
-      const res = await window.electronAPI.searchResolve(item.series_id, { contentType: item.content_type });
-      if (request !== detailRequest.current) return;
-      if (!res || !res.success) {
-        showToast((res && res.error) || '拉取分集失败', 'error');
-        return;
+      const res = await window.electronAPI.downloadSeriesFull({
+        seriesId: item.series_id,
+        seriesTitle: item.series_title,
+        cover: item.cover || '',
+        contentType: item.content_type,
+      });
+      if (res?.success) {
+        showToast(res.count > 0
+          ? `《${res.seriesTitle || item.series_title}》已加入最高画质整剧下载（${res.total} 集），完成后自动合并并通知`
+          : `《${res.seriesTitle || item.series_title}》分集已就绪，正在自动合并并准备通知`);
+        loadDownloaded();
+      } else {
+        showToast((res && res.error) || '提交下载失败', 'error');
       }
-      const data = res.data;
-      if (play) {
-        const first = data.episodes.find(ep => !ep.locked);
-        if (!first) throw new Error('来源尚未开放可播放集数');
-        const opened = await window.electronAPI.playSeries({ seriesId: data.series_id, resume: true });
-        if (request !== detailRequest.current) return;
-        if (!opened?.success) throw new Error(opened?.error || '打开播放器失败，请重试');
-        return;
-      }
-      // 合并下载状态
-      const epRes = await window.electronAPI.getSeriesEpisodes(item.series_id);
-      if (request !== detailRequest.current) return;
-      const statusMap = {};
-      if (epRes && epRes.success) {
-        for (const e of epRes.data.episodes) statusMap[e.vid_index] = e;
-      }
-      const episodes = data.episodes.map((ep) => ({
-        ...ep,
-        status: statusMap[ep.vid_index] ? statusMap[ep.vid_index].status : 'missing',
-        progress: statusMap[ep.vid_index] ? statusMap[ep.vid_index].progress : 0,
-        fileUrl: statusMap[ep.vid_index] ? statusMap[ep.vid_index].fileUrl : null,
-      }));
-      setDetail({ ...data, episodes, completedCount: episodes.filter((e) => e.status === 'completed').length });
-      // 默认全选未下载的
-      setSelectedIdx(new Set(episodes.filter((e) => !e.locked && e.status !== 'completed').map((e) => e.vid_index)));
     } catch (e) {
-      if (request === detailRequest.current) showToast('打开失败: ' + e.message, 'error');
+      showToast('提交下载失败: ' + e.message, 'error');
     } finally {
-      if (request === detailRequest.current) { setDetailLoading(false); setOpeningId(''); }
+      setOpeningId('');
     }
   };
 
@@ -658,13 +635,13 @@ function Browse({ onNavigate, active = true }) {
           {visibleResults.map((item) => {
             const dl = downloadedMap[String(item.series_id)];
             return (
-              <div className="browse-card-item" key={item.series_id}>
+                <div className="browse-card-item" key={item.series_id}>
               <button
                 type="button"
                 className="browse-card"
-                disabled={openingId === item.series_id}
-                onClick={() => openSeries(item)}
-                title={`${mobile ? t('播放：') : ''}${item.series_title}`}
+                disabled={openingId !== ''}
+                onClick={() => downloadSeries(item)}
+                title={`${t('下载全集：')}${item.series_title}`}
               >
                 <div className="browse-cover">
                   {item.rank > 0 && <span className="browse-rank-badge">{t("榜单第 {0} 名", [item.rank])}</span>}
@@ -683,7 +660,7 @@ function Browse({ onNavigate, active = true }) {
                   )}
                   <div className="browse-hover">
                     <span className="browse-hover-play">
-                      <Play size={16} /> {t(mobile || dl && dl.completed > 0 ? '播放' : '查看')}
+                      {openingId === String(item.series_id) ? <RefreshCw size={16} className="spin" /> : <Download size={16} />} {t(openingId === String(item.series_id) ? '提交中…' : '下载')}
                     </span>
                   </div>
                 </div>
@@ -699,7 +676,6 @@ function Browse({ onNavigate, active = true }) {
                   </div>
                 )}
               </button>
-              {mobile && <button className="mobile-drama-details" aria-label={t(`详情与下载：${item.series_title}`)} onClick={() => openSeries(item, false)}>{t(openingId === item.series_id ? '正在打开…' : '详情与下载')}</button>}
               </div>
             );
           })}

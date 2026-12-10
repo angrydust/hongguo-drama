@@ -2,7 +2,7 @@ import { t, useLanguage, getLanguage } from '../i18n';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import useDialogKeyboard from './useDialogKeyboard';
 import './DownloadManager.css';
-import { Download, Trash2, RefreshCw, X, Film, Square, Folder, Zap, CheckSquare, Play, Pause, Layers } from './icons';
+import { Download, Trash2, RefreshCw, X, Film, Square, Folder, Play, Pause, Layers, ChevronDown, ChevronUp } from './icons';
 
 const STATUS_TEXT = {
   pending: '等待中',
@@ -12,34 +12,17 @@ const STATUS_TEXT = {
   stopped: '已停止',
 };
 
-const STATUS_ORDER = {
-  downloading: 0,
-  pending: 1,
-  failed: 2,
-  stopped: 3,
-  completed: 4,
+const GROUP_RANK = {
+  merging: 0,
+  downloading: 1,
+  pending: 2,
+  failed: 3,
+  stopped: 4,
+  completed: 5,
 };
 
 const isWaitingRetry = task => task.status === 'failed' && !!task.retryAt;
-const needsManualRetry = task => task.status === 'stopped' || task.status === 'failed' && !isWaitingRetry(task);
-const seriesKey = task => task.hongguoInfo?.series_id != null ? `series:${task.hongguoInfo.series_id}` : `task:${task.id}`;
-const seriesLabel = task => task.hongguoInfo?.series_title || task.title || task.filename || '';
-
-function sortTasks(list) {
-  const key = seriesKey;
-  const groups = new Map();
-  for (const task of list) {
-    const group = groups.get(key(task)) || { rank: 99, time: 0 };
-    group.rank = Math.min(group.rank, STATUS_ORDER[task.status] ?? 99);
-    group.time = Math.max(group.time, task.startTime || 0);
-    groups.set(key(task), group);
-  }
-  return [...list].sort((a, b) => {
-    const ka = key(a), kb = key(b), ga = groups.get(ka), gb = groups.get(kb);
-    if (ka !== kb) return ga.rank - gb.rank || gb.time - ga.time || ka.localeCompare(kb, 'zh-CN', { numeric: true });
-    return (Number(a.hongguoInfo?.vid_index) || 0) - (Number(b.hongguoInfo?.vid_index) || 0) || (a.startTime || 0) - (b.startTime || 0);
-  });
-}
+const needsManualRetry = task => task.status === 'stopped' || (task.status === 'failed' && !isWaitingRetry(task));
 
 function fmtElapsed(seconds) {
   const value = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -58,57 +41,38 @@ function fmtBytes(bytes) {
   return v.toFixed(v >= 100 || i === 0 ? 0 : 1) + ' ' + units[i];
 }
 
-const PAGE_SIZE = 100;
+function fmtSize(bytes) {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${bytes} B`;
+}
 
 function DownloadManager({ onNavigate, active = true }) {
   useLanguage();
   const [tasks, setTasks] = useState([]);
-  const [selected, setSelected] = useState(new Set());
+  const [mergeTasks, setMergeTasks] = useState([]);
+  const [expandedGroups, setExpandedGroups] = useState(() => new Set());
   const [toast, setToast] = useState(null);
   const [queue, setQueue] = useState({ active: 0, queued: 0, maxConcurrent: 3 });
-  const [seriesList, setSeriesList] = useState([]);
-  const [mergeSeriesId, setMergeSeriesId] = useState('');
-  const [merging, setMerging] = useState(false);
-  const [mergeError, setMergeError] = useState('');
-  const [mergeTasks, setMergeTasks] = useState([]);
-  const [mergeDeleteSources, setMergeDeleteSources] = useState(false);
-  const [confirmAsk, setConfirmAsk] = useState(null); // 删除确认（可勾选删除本地文件）
-  const [mergeAsk, setMergeAsk] = useState(false);    // 合并格式选择
-  const [page, setPage] = useState(1);
-  const [seriesFilter, setSeriesFilter] = useState('');
-  const [orderVersion, setOrderVersion] = useState(0);
+  const [confirmAsk, setConfirmAsk] = useState(null);
   const [loadError, setLoadError] = useState('');
+  const [mergingId, setMergingId] = useState('');
   const toastTimerRef = useRef(null);
-  const moreActionsRef = useRef(null);
-  const mergeRequestRef = useRef(false);
-  const mergeDialogGenerationRef = useRef(0);
   const activeRef = useRef(active);
   activeRef.current = active;
-  const requests = useRef({ tasks: 0, queue: 0, series: 0, merges: 0 });
-  const taskIndex = useRef(new Map());
-  const downloadedSeries = useRef(new Set());
+  const requests = useRef({ tasks: 0, queue: 0, merges: 0 });
 
-  useEffect(() => {
-    const menu = moreActionsRef.current;
-    const close = () => { if (menu) menu.open = false; };
-    if (!active) { close(); return; }
-    const outside = event => { if (!menu?.contains(event.target)) close(); };
-    const escape = event => {
-      if (event.key !== 'Escape' || !menu?.open) return;
-      event.preventDefault(); event.stopPropagation();
-      close(); menu.querySelector('summary')?.focus();
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('focusin', outside);
-    document.addEventListener('keydown', escape);
-    window.addEventListener('blur', close);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('focusin', outside);
-      document.removeEventListener('keydown', escape);
-      window.removeEventListener('blur', close);
-    };
-  }, [active]);
+  const showToast = useCallback((text, type = 'success') => {
+    setToast({ text, type });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, []);
 
   const refresh = useCallback(async (verifyFiles = false) => {
     const request = ++requests.current.tasks;
@@ -116,11 +80,7 @@ function DownloadManager({ onNavigate, active = true }) {
       const list = await window.electronAPI.getDownloadTasks({ verifyFiles });
       if (!activeRef.current || request !== requests.current.tasks) return;
       if (!Array.isArray(list)) throw new Error('下载任务读取失败，请重试');
-      for (const task of list) if (task.status === 'completed' && task.hongguoInfo?.series_id) downloadedSeries.current.add(String(task.hongguoInfo.series_id));
       setTasks(list);
-      setOrderVersion(value => value + 1);
-      const ids = new Set(list.map(task => task.id));
-      setSelected(previous => new Set([...previous].filter(id => ids.has(id))));
       setLoadError('');
     } catch (error) {
       if (activeRef.current && request === requests.current.tasks) setLoadError(error.message || '下载任务读取失败，请重试');
@@ -135,26 +95,6 @@ function DownloadManager({ onNavigate, active = true }) {
     } catch (_) {}
   }, []);
 
-  const loadSeriesList = useCallback(async (verifyFiles = true) => {
-    const request = ++requests.current.series;
-    try {
-      let list = (await window.electronAPI.getSeriesList(verifyFiles ? { downloadedOnly: true } : undefined)) || [];
-      if (!activeRef.current || request !== requests.current.series) return;
-      if (verifyFiles) downloadedSeries.current = new Set(list.map(series => String(series.series_id)));
-      else list = list.filter(series => downloadedSeries.current.has(String(series.series_id)));
-      setSeriesList(list);
-      setMergeSeriesId((prev) => list.some(item => String(item.series_id) === prev) ? prev : (list[0] ? String(list[0].series_id) : ''));
-    } catch (_) {}
-  }, []);
-
-  // 列表刷新改选另一部剧时，旧确认框不能继续提交。
-  useEffect(() => {
-    mergeDialogGenerationRef.current += 1;
-    setMergeAsk(false);
-    setMergeError('');
-    setMergeDeleteSources(false);
-  }, [mergeSeriesId]);
-
   const loadMergeTasks = useCallback(async () => {
     const request = ++requests.current.merges;
     try {
@@ -163,30 +103,15 @@ function DownloadManager({ onNavigate, active = true }) {
     } catch (_) {}
   }, []);
 
-  const showToast = useCallback((text, type = 'success') => {
-    setToast({ text, type });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 3200);
-  }, []);
-
-  useEffect(() => () => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-  }, []);
-
   useEffect(() => {
     if (!active) return;
     refresh();
-    let verifying = false;
-    const verifyTimer = setTimeout(async () => {
-      verifying = true;
-      try { await refresh(true); }
-      finally { verifying = false; }
-    }, 1000);
+    const verifyTimer = setTimeout(() => { refresh(true); }, 1000);
     loadQueue();
-    loadSeriesList();
     loadMergeTasks();
+
     const patches = new Map();
-    let batchTimer = null, fullRefresh = false, reorder = false, seriesDirty = false, queueDirty = false;
+    let batchTimer = null, fullRefresh = false, queueDirty = false;
     const schedule = () => {
       if (batchTimer !== null) return;
       batchTimer = setTimeout(() => {
@@ -195,20 +120,18 @@ function DownloadManager({ onNavigate, active = true }) {
         else if (patches.size) {
           const updates = new Map(patches);
           setTasks(previous => previous.map(task => updates.has(task.id) ? { ...task, ...updates.get(task.id) } : task));
-          if (reorder) setOrderVersion(value => value + 1);
         }
-        if (seriesDirty) loadSeriesList(false);
         if (queueDirty) loadQueue();
         patches.clear();
-        fullRefresh = reorder = seriesDirty = queueDirty = false;
+        fullRefresh = queueDirty = false;
       }, 200);
     };
-    const patchTask = (data, status, affectsOrder = false) => {
+    const patchTask = (data, status) => {
       if (!data?.id) return;
       patches.set(data.id, { ...patches.get(data.id), ...data, status });
-      reorder ||= affectsOrder || taskIndex.current.get(data.id)?.status !== status;
       schedule();
     };
+
     let mergePatches = new Map(), mergeTimer = null, lastMergeFlush = 0;
     const flushMergeProgress = () => {
       mergeTimer = null;
@@ -216,31 +139,16 @@ function DownloadManager({ onNavigate, active = true }) {
       lastMergeFlush = Date.now();
       const updates = mergePatches;
       mergePatches = new Map();
-      setMergeTasks((prev) =>
-        prev.map((item) => (updates.has(item.id) ? { ...item, ...updates.get(item.id) } : item))
-      );
+      setMergeTasks(prev => prev.map(item => (updates.has(item.id) ? { ...item, ...updates.get(item.id) } : item)));
     };
+
     const cleanups = [
-      window.electronAPI.onDownloadProgress((data) => {
-        patchTask(data, 'downloading');
-      }),
-      window.electronAPI.onDownloadTaskAdded(() => { fullRefresh = seriesDirty = true; schedule(); }),
-      window.electronAPI.onDownloadCompleted((data) => {
-        const sid = data?.hongguoInfo?.series_id ?? taskIndex.current.get(data?.id)?.hongguoInfo?.series_id;
-        if (sid) downloadedSeries.current.add(String(sid));
-        seriesDirty = true;
-        patchTask({ ...data, progress: 100 }, 'completed', true);
-      }),
-      window.electronAPI.onDownloadFailed((data) => {
-        patchTask(data, 'failed', true);
-      }),
-      window.electronAPI.onDownloadStopped((data) => {
-        patchTask(data, 'stopped', true);
-      }),
-      window.electronAPI.onDownloadQueueChanged(() => {
-        fullRefresh = queueDirty = seriesDirty = true;
-        schedule();
-      }),
+      window.electronAPI.onDownloadProgress((data) => patchTask(data, 'downloading')),
+      window.electronAPI.onDownloadTaskAdded(() => { fullRefresh = true; schedule(); }),
+      window.electronAPI.onDownloadCompleted((data) => patchTask({ ...data, progress: 100 }, 'completed')),
+      window.electronAPI.onDownloadFailed((data) => patchTask(data, 'failed')),
+      window.electronAPI.onDownloadStopped((data) => patchTask(data, 'stopped')),
+      window.electronAPI.onDownloadQueueChanged(() => { fullRefresh = queueDirty = true; schedule(); }),
       window.electronAPI.onMergeTaskAdded(() => loadMergeTasks()),
       window.electronAPI.onMergeProgress((data) => {
         mergePatches.set(data.id, { ...(mergePatches.get(data.id) || {}), ...data });
@@ -254,597 +162,464 @@ function DownloadManager({ onNavigate, active = true }) {
       }),
       window.electronAPI.onMergeCompleted((data) => {
         loadMergeTasks();
-        if (data.cleanedCount || data.cleanupWarning) {
-          refresh();
-          loadSeriesList();
-        }
-        const name = data.path ? data.path.split(/[\\/]/).pop() : '';
-        const warning = [data.cleanupWarning && `分集删除未完全成功：${data.cleanupWarning}`, data.storageWarning]
-          .filter(Boolean).join('；');
-        if (warning) showToast(`合并完成，但${warning}`, 'error');
-        else if (data.cleanedCount) showToast(`合并完成，已删除 ${data.cleanedCount} 个分集文件`, 'success');
-        else showToast('合并完成：' + name, 'success');
+        refresh();
+        if (data?.cleanupWarning) showToast(data.cleanupWarning, 'error');
       }),
-      window.electronAPI.onMergeFailed((data) => {
+      window.electronAPI.onMergeFailed(() => {
         loadMergeTasks();
-        showToast('合并失败：' + (data.error || '未知错误'), 'error');
       }),
     ];
-    let polling = false;
-    const timer = setInterval(async () => {
-      if (polling || verifying) return;
-      polling = true;
-      try {
-        await Promise.all([loadQueue(), refresh(), loadMergeTasks()]);
-      } finally {
-        polling = false;
-      }
-    }, 15000);
+
     return () => {
-      cleanups.forEach(cleanup => cleanup());
-      clearInterval(timer);
       clearTimeout(verifyTimer);
       clearTimeout(batchTimer);
       clearTimeout(mergeTimer);
-      for (const key of Object.keys(requests.current)) requests.current[key]++;
+      cleanups.forEach((off) => { if (typeof off === 'function') off(); });
     };
-  }, [active, refresh, loadQueue, loadSeriesList, loadMergeTasks, showToast]);
+  }, [active, refresh, loadQueue, loadMergeTasks, showToast]);
 
-  const toggleSelect = (id) => {
-    const next = new Set(selected);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setSelected(next);
-  };
+  useDialogKeyboard(active && !!confirmAsk, () => setConfirmAsk(null), '.player-confirm');
 
-  const clearSelection = () => setSelected(new Set());
-  const fmtSize = fmtBytes;
+  // 按剧集分组聚合下载任务与合并任务
+  const seriesGroups = useMemo(() => {
+    const map = new Map();
+    const ensure = (sid, title, cover, startTime) => {
+      const key = String(sid);
+      let group = map.get(key);
+      if (!group) {
+        group = {
+          seriesId: key,
+          title: title || '未命名短剧',
+          cover: cover || '',
+          tasks: [],
+          merges: [],
+          latestTime: startTime || 0,
+        };
+        map.set(key, group);
+      }
+      if (!group.cover && cover) group.cover = cover;
+      if (group.title === '未命名短剧' && title) group.title = title;
+      if ((startTime || 0) > group.latestTime) group.latestTime = startTime || 0;
+      return group;
+    };
 
-  /** 弹删除确认：默认只删记录，可勾选同时删除本地文件 */
-  const askDelete = (list, label) => {
-    const items = (list || []).filter(Boolean);
-    if (!items.length) return;
-    // 用已下载字节数估算可释放空间（完成任务才有意义）
-    const estBytes = items.reduce((s, t) => s + (t.totalBytes || t.receivedBytes || 0), 0);
-    const withFile = items.filter((t) => t.status === 'completed').length;
-    setConfirmAsk({
-      title: label,
-      count: items.length,
-      withFile,
-      estBytes,
-      onOk: async (deleteFiles) => {
-        try {
-          const ids = items.map((t) => t.id);
-          const res = await window.electronAPI.deleteTasksWithFiles(ids, deleteFiles);
-          await Promise.all([refresh(), loadSeriesList()]);
-          if (!res?.success) {
-            const progress = Number.isFinite(res?.count) && Number.isFinite(res?.freed)
-              ? `已移除 ${res.count} 个任务记录，已释放 ${fmtSize(res.freed)}；` : '';
-            throw new Error(progress + (res?.error || '删除失败，请重试'));
-          }
-          showToast(deleteFiles
-            ? `已删除 ${res.count} 个任务，释放 ${fmtSize(res.freed)}`
-            : `已删除 ${res.count} 个任务记录（本地文件已保留）`);
-        } catch (error) { showToast(error.message || '删除失败，请重试', 'error'); }
-      },
+    for (const task of tasks) {
+      const sid = task.hongguoInfo?.series_id != null ? String(task.hongguoInfo.series_id) : `task:${task.id}`;
+      const title = task.hongguoInfo?.series_title || task.videoInfo?.author || task.title || task.filename || '未命名短剧';
+      const cover = task.videoInfo?.cover || '';
+      const group = ensure(sid, title, cover, task.startTime || 0);
+      group.tasks.push(task);
+    }
+
+    for (const merge of mergeTasks) {
+      const sid = String(merge.seriesId || `merge:${merge.id}`);
+      const group = ensure(sid, merge.seriesTitle || '未命名短剧', '', merge.startTime || 0);
+      group.merges.push(merge);
+    }
+
+    const groups = [...map.values()].map((group) => {
+      group.tasks.sort((a, b) => (Number(a.hongguoInfo?.vid_index) || 0) - (Number(b.hongguoInfo?.vid_index) || 0) || (a.startTime || 0) - (b.startTime || 0));
+      group.merges.sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
+      const latestMerge = group.merges[0] || null;
+      const total = group.tasks.length;
+      let completed = 0, downloading = 0, pending = 0, failed = 0, stopped = 0, waitingRetry = 0, progressSum = 0;
+      for (const task of group.tasks) {
+        if (task.status === 'completed') { completed++; progressSum += 100; }
+        else if (task.status === 'downloading') { downloading++; progressSum += (Number(task.progress) || 0); }
+        else if (task.status === 'pending') { pending++; }
+        else if (isWaitingRetry(task)) { waitingRetry++; }
+        else if (task.status === 'failed') { failed++; }
+        else if (task.status === 'stopped') { stopped++; }
+      }
+      const overallPct = total > 0 ? Math.round(progressSum / total) : (latestMerge?.status === 'completed' ? 100 : (latestMerge?.progress || 0));
+      let status = 'completed';
+      let statusLabel = '已完成';
+      if (latestMerge?.status === 'running') {
+        status = 'merging';
+        statusLabel = latestMerge.stageText || '合并中';
+      } else if (downloading > 0) {
+        status = 'downloading';
+        statusLabel = '下载中';
+      } else if (pending > 0 || waitingRetry > 0) {
+        status = 'pending';
+        statusLabel = waitingRetry > 0 ? '等待重试' : '排队中';
+      } else if (failed > 0) {
+        status = 'failed';
+        statusLabel = `失败 ${failed} 集`;
+      } else if (stopped > 0) {
+        status = 'stopped';
+        statusLabel = '已暂停';
+      } else if (latestMerge?.status === 'completed') {
+        status = 'completed';
+        statusLabel = '已合并完成';
+      } else if (latestMerge?.status === 'failed') {
+        status = 'failed';
+        statusLabel = '合并失败';
+      } else if (total > 0 && completed === total) {
+        status = 'completed';
+        statusLabel = '分集已下载';
+      }
+      const rank = GROUP_RANK[status] ?? 99;
+      return {
+        ...group,
+        latestMerge,
+        total,
+        completed,
+        downloading,
+        pending,
+        waitingRetry,
+        failed,
+        stopped,
+        overallPct,
+        status,
+        statusLabel,
+        rank,
+      };
+    });
+
+    groups.sort((a, b) => a.rank - b.rank || b.latestTime - a.latestTime || a.title.localeCompare(b.title, 'zh-CN', { numeric: true }));
+    return groups;
+  }, [tasks, mergeTasks]);
+
+  const toggleExpand = (seriesId) => {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(seriesId)) next.delete(seriesId);
+      else next.add(seriesId);
+      return next;
     });
   };
 
-  const deleteSelected = async () => {
-    if (selected.size === 0) return;
-    askDelete(tasks.filter((t) => selected.has(t.id)), '删除选中任务');
-  };
-  const retrySelected = async () => {
-    if (selected.size === 0) return;
-    const res = await window.electronAPI.retryTasks(Array.from(selected));
-    setSelected(new Set());
-    await refresh();
-    if (res && res.success) {
-      showToast(res.count > 0 ? `已重新加入队列：${res.count} 项` : '选中项中没有可重试的任务');
-    } else {
-      showToast((res && res.error) || '重试失败', 'error');
-    }
-  };
-
-  // 一键合并选中的短剧
-  const openMergeDialog = () => {
-    mergeDialogGenerationRef.current += 1;
-    setMergeError('');
-    setMergeDeleteSources(false);
-    setMergeAsk(true);
-  };
-
-  const closeMergeDialog = (force = false) => {
-    if (merging && !force) return;
-    mergeDialogGenerationRef.current += 1;
-    setMergeError('');
-    setMergeDeleteSources(false);
-    setMergeAsk(false);
-  };
-
-  const doMerge = async (compatible, require1080 = false) => {
-    if (mergeRequestRef.current) return;
-    if (!mergeSeriesId) {
-      showToast('请先选择要合并的短剧', 'error');
-      return;
-    }
-    mergeRequestRef.current = true;
-    const dialogGeneration = mergeDialogGenerationRef.current;
-    setMerging(true);
-    setMergeError('');
+  const pauseAll = async () => {
     try {
-      const options = { compatible, ...(require1080 ? { require1080: true } : {}), ...(mergeDeleteSources ? { deleteSources: true } : {}) };
-      const res = await window.electronAPI.mergeSeries(mergeSeriesId, '', options);
-      if (dialogGeneration !== mergeDialogGenerationRef.current) return;
-      if (!res || !res.success) {
-        setMergeError((res && res.error) || '合并失败');
-        return;
-      }
-      closeMergeDialog(true);
+      const r = await window.electronAPI.pauseAll();
+      if (!r?.success) throw new Error(r?.error || '暂停失败');
+      await Promise.all([refresh(), loadQueue()]);
+      showToast('已暂停全部下载');
+    } catch (e) { showToast(e.message || '暂停失败', 'error'); }
+  };
+
+  const resumeAll = async () => {
+    try {
+      const r = await window.electronAPI.resumeAll();
+      if (!r?.success) throw new Error(r?.error || '恢复失败');
+      await Promise.all([refresh(), loadQueue()]);
+      showToast('已开始全部下载');
+    } catch (e) { showToast(e.message || '恢复失败', 'error'); }
+  };
+
+  const retryTasksList = async (ids, label = '失败项') => {
+    if (!ids.length) return;
+    try {
+      const r = await window.electronAPI.retryTasks(ids);
+      if (!r?.success) throw new Error(r?.error || '重试失败');
+      await Promise.all([refresh(), loadQueue()]);
+      showToast(`已重新排队 ${ids.length} 个${label}`);
+    } catch (e) { showToast(e.message || '重试失败', 'error'); }
+  };
+
+  const stopGroupTasks = async (group) => {
+    const activeTasks = group.tasks.filter(task => task.status === 'downloading' || task.status === 'pending' || isWaitingRetry(task));
+    if (!activeTasks.length) return;
+    try {
+      await Promise.all(activeTasks.map(task => window.electronAPI.stopDownload(task.id)));
+      await Promise.all([refresh(), loadQueue()]);
+      showToast(`已暂停《${group.title}》的下载`);
+    } catch (e) { showToast(e.message || '暂停失败', 'error'); }
+  };
+
+  const triggerManualMerge = async (group) => {
+    if (mergingId) return;
+    setMergingId(group.seriesId);
+    try {
+      const res = await window.electronAPI.mergeSeries(group.seriesId, '', { compatible: false, deleteSources: true, autoMerge: true });
+      if (!res?.success) throw new Error(res?.error || '启动合并失败');
+      showToast(`已开始合并《${group.title}》全部 ${res.count} 集`);
       await loadMergeTasks();
-      const sizeGb = (res.totalBytes / 1073741824).toFixed(2);
-      const duration = res.totalDuration > 0 ? ` / ${fmtElapsed(res.totalDuration)}` : ' / 时长待探测';
-      showToast((compatible
-        ? `开始兼容格式合并 ${res.count} 集（H.264，耗时较长）`
-        : require1080
-        ? `开始高质量分辨率合并 ${res.count} 集`
-        : `开始合并 ${res.count} 集（约 ${sizeGb} GB${duration}）`)
-        + (mergeDeleteSources ? '；成功后删除已合并分集' : ''));
-      if (res.codecWarning) showToast(res.codecWarning, 'error');
     } catch (e) {
-      if (dialogGeneration === mergeDialogGenerationRef.current) setMergeError('合并异常: ' + e.message);
+      showToast(e.message || '启动合并失败', 'error');
     } finally {
-      mergeRequestRef.current = false;
-      setMerging(false);
+      setMergingId('');
     }
   };
 
   const cancelMerge = async (id) => {
     try {
-      const result = await window.electronAPI.cancelMerge(id);
-      if (!result?.success) throw new Error(result?.error || '取消请求失败，请重试');
-      showToast('取消请求已发送，正在等待合并停止。');
+      const res = await window.electronAPI.cancelMerge(id);
+      if (!res?.success) throw new Error(res?.error || '取消合并失败');
+      showToast('已取消合并');
       await loadMergeTasks();
-    } catch (error) { showToast(error.message || '取消请求失败，请重试', 'error'); }
+    } catch (e) { showToast(e.message || '取消合并失败', 'error'); }
   };
 
-  const openMergedFile = async (path) => {
-    if (!path) return;
+  const openGroupFolder = async (group) => {
     try {
-      const result = await window.electronAPI.showInFolder(path);
-      if (!result?.success) throw new Error(result?.error || '无法打开文件夹');
-    } catch (error) { showToast(error.message || '无法打开文件夹', 'error'); }
+      if (group.latestMerge?.status === 'completed' && group.latestMerge.output) {
+        await window.electronAPI.showInFolder(group.latestMerge.output);
+        return;
+      }
+      const anyTask = group.tasks.find(item => item.status === 'completed') || group.tasks[0];
+      if (anyTask) {
+        const res = await window.electronAPI.openFolder(anyTask.id);
+        if (res && !res.success) showToast(res.error || '打开文件夹失败', 'error');
+      }
+    } catch (e) { showToast(e.message || '打开文件夹失败', 'error'); }
   };
 
-  const openTaskFolder = async (id) => {
-    try {
-      const result = await window.electronAPI.openFolder(id);
-      if (!result?.success) throw new Error(result?.error || '无法打开文件夹');
-    } catch (error) { showToast(error.message || '无法打开文件夹', 'error'); }
+  const askDeleteGroup = (group) => {
+    const withFile = group.tasks.filter(item => item.status === 'completed').length;
+    const estBytes = group.tasks.reduce((sum, item) => sum + (item.totalBytes || item.receivedBytes || 0), 0);
+    setConfirmAsk({
+      title: `删除《${group.title}》`,
+      count: group.tasks.length,
+      withFile,
+      estBytes,
+      hasMerges: group.merges.length > 0,
+      _del: false,
+      onOk: async (deleteFiles) => {
+        try {
+          if (group.tasks.length > 0) {
+            const r = await window.electronAPI.deleteTasksWithFiles(group.tasks.map(item => item.id), deleteFiles);
+            if (!r?.success) throw new Error(r?.error || '删除任务失败');
+          }
+          for (const merge of group.merges) {
+            if (merge.status !== 'running') {
+              await window.electronAPI.deleteMergeTask(merge.id).catch(() => {});
+            }
+          }
+          await Promise.all([refresh(), loadMergeTasks(), loadQueue()]);
+          showToast(deleteFiles ? `已删除《${group.title}》的任务和本地分集文件` : `已移除《${group.title}》的记录`);
+        } catch (e) { showToast(e.message || '删除失败', 'error'); }
+      },
+    });
   };
 
-  // 一键暂停：取消进行中的 + 清空等待队列
-  const pauseAll = async () => {
-    try {
-      const res = await window.electronAPI.pauseAll();
-      await refresh();
-      await loadQueue();
-      showToast(res?.success ? `已暂停 ${res.count} 个任务` : (res?.error || '暂停失败'), res?.success ? 'success' : 'error');
-    } catch (error) { showToast(error.message || '暂停失败', 'error'); }
-  };
-
-  // 一键启动：把所有已停止/失败/等待中的任务重新排队开跑
-  const resumeAll = async () => {
-    try {
-      const res = await window.electronAPI.resumeAll();
-      await refresh();
-      await loadQueue();
-      showToast(res?.success ? `已启动 ${res.count} 个任务` : (res?.error || '启动失败'), res?.success ? 'success' : 'error');
-    } catch (error) { showToast(error.message || '启动失败', 'error'); }
-  };
-
-  // 重试失败/已停止的任务
-  const retryAllFailed = async () => {
-    const ids = scopedTasks.filter(needsManualRetry).map((t) => t.id);
-    if (ids.length === 0) return;
-    const res = await window.electronAPI.retryTasks(ids);
-    await refresh();
-    if (res && res.success) {
-      showToast(`已重新加入队列：${res.count} 项`);
-    } else {
-      showToast((res && res.error) || '重试失败', 'error');
-    }
-  };
-
-  // 一键选中全部失败/已停止的任务（选中后可再点「重试选中」）
-  const selectAllFailed = () => {
-    const ids = scopedTasks.filter(needsManualRetry).map((t) => t.id);
-    if (ids.length === 0) {
-      showToast('没有失败或已停止的任务');
-      return;
-    }
-    setSelected(new Set(ids));
-    showToast(`已选中 ${ids.length} 项，可点「重试选中」重新下载`);
-  };
-
-  const clearCompleted = async () => {
-    const done = scopedTasks.filter((t) => t.status === 'completed');
-    if (done.length === 0) return;
-    askDelete(done, '清空已完成任务');
-  };
-
-  // Progress updates change row values, not the established series/episode order.
-  const sortedIds = useMemo(() => sortTasks(tasks).map(task => task.id), [orderVersion]);
-  const taskById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks]);
-  taskIndex.current = taskById;
-  const seriesOptions = useMemo(() => {
-    const groups = new Map();
-    for (const task of tasks) {
-      const key = seriesKey(task);
-      const group = groups.get(key) || { key, label:seriesLabel(task), count:0, waiting:0, failed:0 };
-      group.count++;
-      if (isWaitingRetry(task)) group.waiting++;
-      if (needsManualRetry(task)) group.failed++;
-      groups.set(key, group);
-    }
-    return [...groups.values()].sort((a, b) =>
-      a.label.localeCompare(b.label, 'zh-CN', { numeric:true }));
-  }, [tasks]);
-  const activeFilter = seriesOptions.some(option => option.key === seriesFilter) ? seriesFilter : '';
-  const scopedTasks = useMemo(() => activeFilter
-    ? tasks.filter(task => seriesKey(task) === activeFilter) : tasks, [tasks, activeFilter]);
-  const scopedIds = useMemo(() => activeFilter
-    ? sortedIds.filter(id => {
-      const task = taskById.get(id);
-      return !!task && seriesKey(task) === activeFilter;
-    }) : sortedIds,
-  [sortedIds, taskById, activeFilter]);
-  const allSelected = scopedTasks.length > 0 && scopedTasks.every(task => selected.has(task.id));
-  const selectAll = () => setSelected(new Set(scopedTasks.map(task => task.id)));
-  const pageCount = Math.max(1, Math.ceil(scopedIds.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
-  const visibleTasks = useMemo(
-    () => scopedIds.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map(id => taskById.get(id)).filter(Boolean),
-    [scopedIds, currentPage, taskById],
-  );
-
-  const { activeCount, completedCount, retryingCount, failedTasks } = useMemo(() => {
-    let activeTotal = 0, completedTotal = 0, retryingTotal = 0;
-    const failed = [];
-    for (const item of scopedTasks) {
-      if (item.status === 'downloading' || item.status === 'pending') activeTotal++;
-      else if (item.status === 'completed') completedTotal++;
-      if (isWaitingRetry(item)) retryingTotal++;
-      if (needsManualRetry(item)) failed.push(item);
-    }
-    return { activeCount: activeTotal, completedCount: completedTotal, retryingCount: retryingTotal, failedTasks: failed };
-  }, [scopedTasks]);
-  const failedCount = failedTasks.length;
-
-  // 与主进程 pauseAllTasks 一致；按钮始终控制所有剧，不受当前筛选影响。
-  const pausableCount = useMemo(
-    () => tasks.filter((t) => ['pending', 'downloading'].includes(t.status) || t.status === 'failed' && t.retryAt).length,
-    [tasks]
-  );
-
-  // 已选中项里真正可重试的数量
-  const retryableSelectedCount = useMemo(
-    () =>
-      Array.from(selected).filter((id) => {
-        const t = taskById.get(id);
-        return t && (t.status === 'failed' || t.status === 'stopped');
-      }).length,
-    [selected, taskById]
-  );
-
-  useDialogKeyboard(active && !!(confirmAsk || mergeAsk), () => { setConfirmAsk(null); closeMergeDialog(); }, '.dm-container .player-confirm');
+  const allRetryableIds = useMemo(() => tasks.filter(needsManualRetry).map(item => item.id), [tasks]);
+  const activeGroupCount = seriesGroups.filter(g => ['downloading', 'pending', 'merging'].includes(g.status)).length;
+  const completedGroupCount = seriesGroups.filter(g => g.status === 'completed').length;
+  const failedGroupCount = seriesGroups.filter(g => g.status === 'failed').length;
+  const hasRunning = tasks.some(item => item.status === 'downloading' || item.status === 'pending' || isWaitingRetry(item));
+  const hasStopped = tasks.some(item => item.status === 'stopped' || item.status === 'failed');
 
   return (
     <div className="dm-container">
       <div className="dm-header">
         <div className="dm-title">
+          <Download size={22} />
           <h2>{t("下载管理")}</h2>
         </div>
         <div className="dm-stats">
-          <span className="stat stat-active">{t("进行中 ")}{t(activeCount)}</span>
-          {retryingCount > 0 && <span className="stat stat-active">{t("等待重试 ")}{t(retryingCount)}</span>}
-          <span className="stat stat-done">{t("已完成 ")}{t(completedCount)}</span>
-          <span className="stat stat-fail">{t("失败/停止 ")}{t(failedCount)}</span>
+          <span className="stat">{t("共 ")}{seriesGroups.length}{t(" 部剧")}</span>
+          {activeGroupCount > 0 && <span className="stat stat-active">{t("进行中 ")}{activeGroupCount}</span>}
+          {completedGroupCount > 0 && <span className="stat stat-done">{t("已完成 ")}{completedGroupCount}</span>}
+          {failedGroupCount > 0 && <span className="stat stat-fail">{t("异常 ")}{failedGroupCount}</span>}
         </div>
       </div>
 
-      <div className="dm-usage-notice" role="note" aria-label={t("下载风险与使用倡议")}>
-        <p><strong>{t("临时故障会自动重试。")}</strong>{t("红果片源下载遇到断网、超时或传输不完整时，普通故障最多追加 3 次重试，分别等待 10、30、60 秒；注册拒绝或空响应最多追加 6 轮重试，分别等待 15、30、60、120、300、600 秒；来源暂不可用时等待 3、8、15 分钟。等待期间可停止或手动重试，但共享冷却可能让手动重试延后开始。权限限制、磁盘错误等需手动处理；重试后仍失败的任务会保留。")}</p>
-        <p>{t("本软件用于学习研究，建议体验后 24 小时内自行删除；请勿冒充官方或以虚假授权名义收费。开源权利义务以 GPLv3 为准。上述倡议不代表获得平台或版权方授权，也不构成免责承诺。")}</p>
-      </div>
-
       <div className="dm-toolbar">
-        <button
-          className="btn btn-primary"
-          onClick={resumeAll}
-          disabled={!tasks.some(task => ['stopped', 'failed', 'pending'].includes(task.status))}
-          title={t("全部开始：把所有剧中等待中 / 已停止 / 失败的任务排队开跑")}
-        >
-          <Play size={15} />{t("全部开始")}</button>
-        <button
-          className="btn btn-outline"
-          onClick={pauseAll}
-          disabled={pausableCount === 0}
-          title={t("全部暂停：暂停所有剧中正在下载、等待中及等待自动重试的任务")}
-        >
-          <Pause size={15} />{t("全部暂停")}</button>
-        <button
-          className="btn btn-outline"
-          onClick={retryAllFailed}
-          disabled={failedCount === 0}
-          title={t("把所有失败/已停止的任务一次性重新加入下载队列")}
-        >
-          <Zap size={15} />
-          {t(failedCount > 0 ? `重试失败 (${failedCount})` : '重试失败')}
-        </button>
-        <details className="dm-more-actions" ref={moreActionsRef}><summary>{t("更多操作")}</summary><div className="dm-more-menu" onClick={event => { const button = event.target.closest('button'); if (button && !button.disabled) moreActionsRef.current.open = false; }}>
-        <button
-          className="btn btn-outline"
-          onClick={selectAllFailed}
-          disabled={failedCount === 0}
-          title={t("一键勾选所有失败/已停止的任务")}
-        >
-          <CheckSquare size={15} />
-          {t(failedCount > 0 ? `选中失败项 (${failedCount})` : '选中失败项')}
-        </button>
-        <button className="btn btn-outline" onClick={retrySelected} disabled={retryableSelectedCount === 0}>
-          <RefreshCw size={15} />{t("重试选中 (")}{t(retryableSelectedCount)})
-        </button>
-        <button className="btn btn-outline" onClick={clearCompleted} disabled={completedCount === 0}>
-          <X size={15} />{t("清空已完成")}</button>
-        <button className="btn btn-outline" onClick={clearSelection} disabled={selected.size === 0}>{t("取消选择")}</button>
+        {hasStopped && (
+          <button className="btn btn-primary" onClick={resumeAll}>
+            <Play size={15} />{t("全部开始")}
+          </button>
+        )}
+        {hasRunning && (
+          <button className="btn btn-danger-solid" onClick={pauseAll}>
+            <Pause size={15} />{t("全部暂停")}
+          </button>
+        )}
+        {allRetryableIds.length > 0 && (
+          <button className="btn btn-outline" onClick={() => retryTasksList(allRetryableIds)}>
+            <RefreshCw size={15} />{t("重试全部失败 (")}{allRetryableIds.length})
+          </button>
+        )}
         <button
           className="btn btn-outline"
           onClick={async () => {
             const r = await window.electronAPI.rescanDownloads();
-            await refresh();
-            await loadSeriesList();
+            await Promise.all([refresh(), loadMergeTasks()]);
             showToast(r && r.success
               ? (r.count > 0 ? `已从磁盘补回 ${r.count} 条下载记录` : '没有发现未登记的文件')
               : '扫描失败');
           }}
-          title={t("扫描下载目录，把磁盘上已有但列表里没有的文件补登记回来")}
         >
-          <RefreshCw size={15} />{t("扫描下载目录")}</button>
-        </div></details>
-        {seriesList.length > 0 && (
-          <div className="merge-inline">
-            <select
-              className="input-field merge-select"
-              value={mergeSeriesId}
-              onFocus={() => loadSeriesList()}
-              onChange={(e) => setMergeSeriesId(e.target.value)}
-              title={t("选择要合并的短剧")}
-            >
-              {seriesList.map((s) => (
-                <option key={s.series_id} value={String(s.series_id)}>
-                  {s.series_title}
-                </option>
-              ))}
-            </select>
-            <button className="btn btn-outline" onClick={openMergeDialog} disabled={merging} title={t("把该剧已下载的分集合并成单个 mp4")}>
-              <Layers size={15} />
-              {t(merging ? '合并中...' : '合并整部剧')}
-            </button>
-          </div>
-        )}
+          <RefreshCw size={15} />{t("扫描下载目录")}
+        </button>
         {onNavigate && (
           <button className="btn btn-primary dm-toolbar-end" onClick={() => onNavigate('download')}>
-            <Film size={15} />{t("添加下载")}</button>
+            <Film size={15} />{t("搜索与添加")}
+          </button>
         )}
       </div>
-
-      {seriesList.length > 0 && <p className="settings-hint dm-merge-hint">{t("选择剧名后点“合并整部剧”，导出该剧全部已下载分集，无需勾选任务。")}</p>}
-
-      {/* 合并任务 */}
-      {mergeTasks.length > 0 && (
-        <div className="merge-list">
-          {mergeTasks.map((m) => (
-            <div key={m.id} className={`merge-card merge-${m.status}`}>
-              <Layers size={16} />
-              <div className="merge-body">
-                <div className="merge-title">{t("合并《")}{m.seriesTitle}》· {m.done || 0}/{t(m.total)}{t(" 集")}</div>
-                <div className="merge-sub">
-                  {m.status === 'running' && <>{t(m.stageText || '正在合并')}{t(m.method && m.method !== m.stageText ? ` · ${m.method}` : '')}</>}
-                  {m.status === 'completed' && (
-                    <>{t("已完成 · ")}{m.outputName}
-                      {t(m.outputBytes ? ` · ${fmtBytes(m.outputBytes)}` : '')}
-                    </>
-                  )}
-                  {m.status === 'failed' && <>{t("失败：")}{t(m.error)}</>}
-                  {m.status === 'stopped' && <>{t(m.error || '已取消')}</>}
-                </div>
-                <div className="merge-metrics">
-                  <span>{t(m.stage === 'checking' ? `已检查 ${m.checked || 0}` : `已处理 ${m.done || 0}`)} / {t(m.total)}{t(" 集")}</span>
-                  <span>{t("用时 ")}{t(fmtElapsed(m.status === 'running' ? (Date.now() - m.startTime) / 1000 : m.elapsedSeconds || ((m.endTime || m.startTime) - m.startTime) / 1000))}</span>
-                  {m.status === 'running' && m.speed > 0 && <span>{t(m.speed.toFixed(1))}{t(" 倍速")}</span>}
-                  {m.status === 'running' && Number.isFinite(m.etaSeconds) && <span>{t("本阶段约剩 ")}{t(fmtElapsed(m.etaSeconds))}</span>}
-                </div>
-                {(m.codecWarning || m.storageWarning || m.cleanupWarning) && <div className="merge-note">{t(m.storageWarning || m.cleanupWarning || m.codecWarning)}</div>}
-                {(m.status === 'running') && (
-                  <div className="dm-progress">
-                    <div className="dm-progress-bar" role="progressbar" aria-label={t("合并进度")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={m.progress || 0}>
-                      <div className="dm-progress-fill" style={{ width: `${m.progress || 0}%` }} />
-                    </div>
-                    <span className="dm-pct">{m.progress || 0}%</span>
-                  </div>
-                )}
-              </div>
-              <div className="merge-actions">
-                {m.status === 'running' && (
-                  <button className="icon-btn" title={t("取消合并")} onClick={() => cancelMerge(m.id)}>
-                    <X size={16} />
-                  </button>
-                )}
-                {m.status === 'completed' && (
-                  <button className="icon-btn" title={t("打开所在文件夹")} onClick={() => openMergedFile(m.output)}>
-                    <Folder size={16} />
-                  </button>
-                )}
-                {m.status !== 'running' && (
-                  <button
-                    className="icon-btn icon-btn-danger"
-                    title={t("移除记录")}
-                    onClick={async () => {
-                      try {
-                        const result = await window.electronAPI.deleteMergeTask(m.id);
-                        if (!result?.success) throw new Error(result?.error || '移除记录失败');
-                        await loadMergeTasks();
-                      } catch (error) { showToast(error.message || '移除记录失败，请重试', 'error'); }
-                    }}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
 
       {queue.active > 0 && (
         <div className="dm-queue-bar">
           <span className="dm-queue-running">
-            <span className="dm-queue-pulse" />{t("正在并发下载 ")}<b>{t(queue.active)}</b> / {t(queue.maxConcurrent)}
+            <span className="dm-queue-pulse" />{t("正在下载 ")}<b>{t(queue.active)}</b> / {t(queue.maxConcurrent)}
             {queue.queued > 0 ? <>{t(" · 队列等待 ")}<b>{t(queue.queued)}</b></> : null}
           </span>
-          <span className="dm-queue-hint">{t("并发数可在「设置 → 最大并发下载数」调整")}</span>
+          <span className="dm-queue-hint">{t("按剧集自动以最高画质下载，全部集数完成后自动合并为单个文件并发送通知")}</span>
         </div>
       )}
 
-      {retryableSelectedCount > 0 && (
-        <div className="dm-hint">{t("已选中 ")}<b>{t(retryableSelectedCount)}</b>{t(" 个失败项，点")}<b>{t("「重试选中」")}</b>{t(" 即会重新下载（无需重新解析）。")}</div>
-      )}
-
-      {loadError && <div className="alert alert-error" role="alert">{t(loadError)}<button className="btn btn-outline btn-sm" onClick={() => refresh(true)}>{t("重新加载")}</button></div>}
-      {seriesOptions.length > 1 && (
-        <div className="dm-series-filter">
-          <label htmlFor="dm-series-select">{t("按剧集查看")}</label>
-          <select id="dm-series-select" className="input-field dm-series-select" value={activeFilter}
-            onChange={(event) => {
-              setSeriesFilter(event.target.value);
-              setSelected(new Set());
-              setPage(1);
-            }}
-            title={t("选择一部剧后，列表、统计和批量重试只作用于该剧；不选则作用于全部")}>
-            <option value="">{t("全部剧集（{0} 项）", [tasks.length])}</option>
-            {seriesOptions.map(option => (
-              <option key={option.key} value={option.key}>
-                {option.label} · {option.count}{option.waiting ? ` · ${t('等待重试')} ${option.waiting}` : ''}{option.failed ? ` · ${t('待重试')} ${option.failed}` : ''}
-              </option>
-            ))}
-          </select>
+      {loadError && (
+        <div className="alert alert-error" role="alert">
+          {t(loadError)}
+          <button className="btn btn-outline btn-sm" onClick={() => refresh(true)}>{t("重新加载")}</button>
         </div>
       )}
-      {scopedTasks.length > 0 && <div className="dm-pagination">
-        <div className="dm-selection-summary">
-          <button className="btn btn-outline btn-sm" onClick={allSelected ? clearSelection : selectAll}
-            title={activeFilter
-              ? t(allSelected ? '取消当前剧的分页选择' : '选中当前剧 {0} 项，包含其他分页', [scopedTasks.length])
-              : t(allSelected ? '取消所有分页中的选择' : '选中全部 {0} 项，包含其他分页', [scopedTasks.length])}>
-            <CheckSquare size={15} />{t(allSelected ? '取消全选' : '全选')}
-          </button>
-          <button className="btn btn-outline btn-sm" onClick={deleteSelected} disabled={selected.size === 0}
-            title={t("删除所有分页中已选的任务，确认时可选择是否同时删除本地文件")}>
-            <Trash2 size={15} />{t("删除已选（")}{t(selected.size)}{t("项）")}</button>
-        <span>{t("共 ")}{t(scopedIds.length)}{t(" 项 · 当前 ")}{t(scopedIds.length ? (currentPage - 1) * PAGE_SIZE + 1 : 0)}-{t(Math.min(currentPage * PAGE_SIZE, scopedIds.length))}{t(" 项")}{t(selected.size > 0 ? ` · 已选 ${selected.size} 项（跨页保留）` : '')}</span>
-        </div>
-        <nav aria-label={t("下载任务分页")}>
-          <button className="btn btn-outline btn-sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>{t("上一页")}</button>
-          <span>{t("第 {0} / {1} 页", [currentPage, pageCount])}</span>
-          <button className="btn btn-outline btn-sm" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>{t("下一页")}</button>
-        </nav>
-      </div>}
 
-      {scopedTasks.length === 0 ? (
+      {seriesGroups.length === 0 ? (
         <div className="dm-empty">
           <Download size={40} />
           <p>{t("暂无下载任务")}</p>
-          <p className="dm-empty-sub">{t("搜索剧名或粘贴分享链接，选择想保存的集数。")}</p>
-          {onNavigate && <button className="btn btn-primary" onClick={() => onNavigate('download')}>{t("添加第一部短剧")}</button>}
+          <p className="dm-empty-sub">{t("在发现短剧、热播推荐或搜索页面点击任意短剧的「下载」按钮，即自动按最高画质下载整部剧并合并成单个文件。")}</p>
+          {onNavigate && <button className="btn btn-primary" onClick={() => onNavigate('download')}>{t("去搜索短剧")}</button>}
         </div>
       ) : (
-        <div className="dm-list">
-          {visibleTasks.map((task) => {
+        <div className="dm-group-list">
+          {seriesGroups.map((group) => {
+            const expanded = expandedGroups.has(group.seriesId);
+            const merge = group.latestMerge;
+            const retryableIds = group.tasks.filter(needsManualRetry).map(item => item.id);
+            const hasActive = group.downloading > 0 || group.pending > 0 || group.waitingRetry > 0;
+            const canManualMerge = group.total > 0 && group.completed === group.total && (!merge || merge.status === 'failed' || merge.status === 'stopped');
+            const currentDownloading = group.tasks.find(item => item.status === 'downloading');
 
-            const isSel = selected.has(task.id);
-            const waitingRetry = isWaitingRetry(task);
-            const canStop = task.status === 'downloading' || task.status === 'pending' || waitingRetry;
-            const canRetry = task.status === 'failed' || task.status === 'stopped';
-            const pct = task.progress || 0;
             return (
-              <div key={task.id} className={`dm-task ${isSel ? 'selected' : ''}`} onClick={() => toggleSelect(task.id)}>
-                <input className="dm-task-select" type="checkbox" aria-label={t(`选择 ${task.title || task.filename}`)} checked={isSel} onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(task.id)} />
-                <div className="dm-task-cover">
-                  {task.videoInfo && task.videoInfo.cover ? (
-                    <img src={task.videoInfo.cover} alt="" />
-                  ) : (
-                    <div className="cover-placeholder"><Film size={18} /></div>
-                  )}
-                </div>
-                <div className="dm-task-body">
-                  <div className="dm-task-title">{(task.title || task.filename)}</div>
-                  <div className="dm-task-meta">
-                    <span className={`status-tag status-${waitingRetry ? 'pending' : task.status}`}>{t(waitingRetry ? '等待重试' : STATUS_TEXT[task.status] || task.status)}</span>
-                    {waitingRetry && <span className="dm-size">{t("自动重试 ")}{t(task.sourceRetries)}/{t(task.sourceRetryLimit || 3)} · {t(new Date(task.retryAt).toLocaleTimeString(getLanguage(), { hour12: false }))}{t(" 后排队")}</span>}
-                    {task.status === 'downloading' && task.totalBytes > 0 && (
-                      <span className="dm-size">{t(fmtBytes(task.receivedBytes))} / {t(fmtBytes(task.totalBytes))}</span>
-                    )}
-                    {['failed', 'stopped'].includes(task.status) && task.error && <span className="dm-error">{t(task.error)}</span>}
+              <section key={group.seriesId} className={`dm-group-card dm-group-${group.status}`}>
+                <div className="dm-group-main">
+                  <div className="dm-group-cover">
+                    {group.cover ? <img src={group.cover} alt={group.title} /> : <div className="cover-placeholder"><Film size={20} /></div>}
                   </div>
-                  {['downloading', 'completed'].includes(task.status) && task.qualityNotice && <div className="dm-quality-notice">{t(task.qualityNotice)}</div>}
-                  {task.nasWarning && <div className="dm-error">{t(task.nasWarning)}</div>}
-                  {task.metadataWarning && <div className="dm-error">{t(task.metadataWarning)}</div>}
-                  {(task.status === 'downloading' || task.status === 'pending') && (
-                    <div className="dm-progress">
-                      <div className="dm-progress-bar">
-                        <div className="dm-progress-fill" style={{ width: pct + '%' }}></div>
-                      </div>
-                      <span className="dm-pct">{t(pct)}%</span>
+                  <div className="dm-group-body">
+                    <div className="dm-group-head">
+                      <h3 className="dm-group-title">《{group.title}》</h3>
+                      <span className={`status-tag status-${group.status === 'merging' ? 'downloading' : group.status}`}>
+                        {t(group.statusLabel)}
+                      </span>
                     </div>
-                  )}
-                </div>
-                <div className="dm-task-actions" onClick={(e) => e.stopPropagation()}>
-                  {canStop && (
-                    <button className="icon-btn" title={t(waitingRetry ? '停止自动重试' : '停止')} onClick={async () => {
-                      try {
-                        const result = await window.electronAPI.stopDownload(task.id);
-                        if (!result?.success) throw new Error(result?.error || '停止失败');
-                        await refresh();
-                      } catch (error) { showToast(error.message || '停止失败', 'error'); }
-                    }}>
-                      <Square size={16} />
+
+                    <div className="dm-group-summary">
+                      {group.total > 0 && (
+                        <span>{t("分集进度：")}{group.completed} / {group.total}{t(" 集")}</span>
+                      )}
+                      {currentDownloading && (
+                        <span>
+                          · {t("正在下载第 ")}{currentDownloading.hongguoInfo?.vid_index || '?'}{t(" 集")}
+                          {currentDownloading.totalBytes > 0 ? ` (${fmtBytes(currentDownloading.receivedBytes)} / ${fmtBytes(currentDownloading.totalBytes)})` : ''}
+                        </span>
+                      )}
+                      {merge?.status === 'completed' && (
+                        <span className="dm-group-merged-file">
+                          <Layers size={13} /> {merge.outputName}{merge.outputBytes ? ` · ${fmtBytes(merge.outputBytes)}` : ''}
+                        </span>
+                      )}
+                      {merge?.status === 'running' && (
+                        <span>
+                          <Layers size={13} /> {t(merge.stageText || '正在合并')} · {merge.done || 0}/{merge.total}{t(" 集")}
+                          {Number.isFinite(merge.etaSeconds) ? ` · 约剩 ${fmtElapsed(merge.etaSeconds)}` : ''}
+                        </span>
+                      )}
+                      {merge?.status === 'failed' && (
+                        <span className="dm-error">{t("合并失败：")}{t(merge.error)}</span>
+                      )}
+                    </div>
+
+                    {(hasActive || merge?.status === 'running') && (
+                      <div className="dm-progress">
+                        <div className="dm-progress-bar">
+                          <div className="dm-progress-fill" style={{ width: `${merge?.status === 'running' ? (merge.progress || 0) : group.overallPct}%` }} />
+                        </div>
+                        <span className="dm-pct">{merge?.status === 'running' ? (merge.progress || 0) : group.overallPct}%</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="dm-group-actions">
+                    {hasActive && (
+                      <button className="btn btn-outline btn-sm" onClick={() => stopGroupTasks(group)} title={t("暂停本剧下载")}>
+                        <Square size={14} />{t("暂停")}
+                      </button>
+                    )}
+                    {retryableIds.length > 0 && (
+                      <button className="btn btn-outline btn-sm" onClick={() => retryTasksList(retryableIds, `《${group.title}》分集`)} title={t("重试失败或已暂停分集")}>
+                        <RefreshCw size={14} />{t("重试")}
+                      </button>
+                    )}
+                    {merge?.status === 'running' && (
+                      <button className="btn btn-outline btn-sm" onClick={() => cancelMerge(merge.id)}>
+                        <X size={14} />{t("取消合并")}
+                      </button>
+                    )}
+                    {canManualMerge && (
+                      <button className="btn btn-primary btn-sm" disabled={mergingId === group.seriesId} onClick={() => triggerManualMerge(group)}>
+                        <Layers size={14} />{t(mergingId === group.seriesId ? '合并中…' : '合并为单文件')}
+                      </button>
+                    )}
+                    {(merge?.status === 'completed' || group.completed > 0) && (
+                      <button className="icon-btn" title={t("打开所在文件夹")} onClick={() => openGroupFolder(group)}>
+                        <Folder size={16} />
+                      </button>
+                    )}
+                    {group.tasks.length > 0 && (
+                      <button className="icon-btn" title={t(expanded ? '收起分集明细' : '展开分集明细')} onClick={() => toggleExpand(group.seriesId)}>
+                        {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                      </button>
+                    )}
+                    <button className="icon-btn icon-btn-danger" title={t("删除本剧记录")} onClick={() => askDeleteGroup(group)}>
+                      <Trash2 size={16} />
                     </button>
-                  )}
-                  {canRetry && (
-                    <button className="icon-btn" title={t(waitingRetry ? '手动重试（共享冷却可能延后开始）' : '重试')} onClick={async () => {
-                      try {
-                        const result = await window.electronAPI.retryTask(task.id);
-                        if (!result?.success) throw new Error(result?.error || '重试失败');
-                      } catch (error) { showToast(error.message || '重试失败', 'error'); }
-                    }}>
-                      <RefreshCw size={16} />
-                    </button>
-                  )}
-                  <button className="icon-btn" title={t("打开文件夹")} onClick={() => openTaskFolder(task.id)}>
-                    <Folder size={16} />
-                  </button>
-                  <button
-                    className="icon-btn icon-btn-danger"
-                    title={t("删除任务（可选是否同时删除本地文件）")}
-                    onClick={() => {
-                      askDelete([task], `删除《${task.hongguoInfo && task.hongguoInfo.series_title ? task.hongguoInfo.series_title : ''}》第 ${task.hongguoInfo ? task.hongguoInfo.vid_index : ''} 集任务`);
-                    }}
-                  >
-                    <Trash2 size={16} />
-                  </button>
+                  </div>
                 </div>
-              </div>
+
+                {expanded && group.tasks.length > 0 && (
+                  <div className="dm-group-episodes">
+                    {group.tasks.map((task) => {
+                      const waitingRetry = isWaitingRetry(task);
+                      const canStop = task.status === 'downloading' || task.status === 'pending' || waitingRetry;
+                      const canRetry = task.status === 'failed' || task.status === 'stopped';
+                      const pct = task.progress || 0;
+                      return (
+                        <div key={task.id} className="dm-episode-row">
+                          <div className="dm-episode-info">
+                            <span className="dm-episode-name">{task.title || task.filename}</span>
+                            <span className={`status-tag status-${waitingRetry ? 'pending' : task.status}`}>
+                              {t(waitingRetry ? '等待重试' : STATUS_TEXT[task.status] || task.status)}
+                            </span>
+                            {task.actualQuality && <span className="dm-size">{task.actualQuality}</span>}
+                            {task.status === 'downloading' && task.totalBytes > 0 && (
+                              <span className="dm-size">{fmtBytes(task.receivedBytes)} / {fmtBytes(task.totalBytes)} ({pct}%)</span>
+                            )}
+                            {waitingRetry && (
+                              <span className="dm-size">{t("自动重试 ")}{task.sourceRetries}/{task.sourceRetryLimit || 3} · {new Date(task.retryAt).toLocaleTimeString(getLanguage(), { hour12: false })}</span>
+                            )}
+                            {['failed', 'stopped'].includes(task.status) && task.error && (
+                              <span className="dm-error">{t(task.error)}</span>
+                            )}
+                          </div>
+                          <div className="dm-episode-actions">
+                            {canStop && (
+                              <button className="icon-btn" title={t("停止")} onClick={async () => {
+                                await window.electronAPI.stopDownload(task.id);
+                                await refresh();
+                              }}>
+                                <Square size={14} />
+                              </button>
+                            )}
+                            {canRetry && (
+                              <button className="icon-btn" title={t("重试")} onClick={async () => {
+                                await window.electronAPI.retryTask(task.id);
+                              }}>
+                                <RefreshCw size={14} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
             );
           })}
         </div>
@@ -856,55 +631,30 @@ function DownloadManager({ onNavigate, active = true }) {
         </div>
       )}
 
-      {/* 合并格式选择 */}
-      {mergeAsk && (
-        <div className="player-confirm-mask" onClick={() => closeMergeDialog()}>
-          <div className="player-confirm" role="dialog" aria-modal="true" aria-label={t('合并导出')} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
-            <div className="player-confirm-title" style={{ color: 'var(--accent)' }}>
-              <Layers size={17} />{t("合并整部剧")}</div>
-            <div className="player-confirm-msg">
-              <p>{t("将《")}{(seriesList.find((series) => String(series.series_id) === mergeSeriesId)?.series_title || t('所选短剧'))}{t("》的全部已下载分集合并为一个 mp4。未下载的分集不会自动补齐。")}</p>
-              <p><b>{t("高质量分辨率合并")}</b>{t("：逐集检查实际文件，全部达到1080P才能开始；有低清分集请选快速或兼容合并。")}</p>
-              <p><b>{t("快速合并")}</b>{t("：优先无损拼接，保留每段原分辨率，部分设备可能不兼容。")}</p>
-              <p><b>{t("兼容合并")}</b>{t("：必要时转为H.264/AAC，仍保留每段原分辨率，处理较慢。")}</p>
-              <p>{t("三种方式都保留原文件，只合并已下载分集，不自动补齐，也不会把低清变成真高清。")}</p>
-              <label className="dm-confirm-check">
-                <input type="checkbox" checked={mergeDeleteSources} onChange={event => setMergeDeleteSources(event.target.checked)} />
-                <span>{t("合并成功后删除已合并分集")}</span>
-              </label>
-              <p>{t("开启后会永久删除本次已合并的分集视频和下载记录；合并失败、取消或输出未成功时不会删除。")}</p>
-              {mergeError && <p className="alert-error" role="alert">{t(mergeError)}</p>}
-            </div>
-            <div className="player-confirm-foot">
-              <button className="btn btn-outline" onClick={() => doMerge(false, true)} disabled={merging}>{t("高质量分辨率合并")}</button>
-              <button className="btn btn-outline" onClick={() => closeMergeDialog()} disabled={merging}>{t("取消")}</button>
-              <button className="btn btn-outline" onClick={() => doMerge(true)} disabled={merging}>{t("兼容合并（H.264）")}</button>
-              <button className="btn btn-primary" onClick={() => doMerge(false)} disabled={merging}>{t("智能快速合并")}</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 删除确认（可选是否连本地文件一起删） */}
       {confirmAsk && (
         <div className="player-confirm-mask" onClick={() => setConfirmAsk(null)}>
-          <div className="player-confirm" role="dialog" aria-modal="true" aria-label={t(confirmAsk ? confirmAsk.title : '合并导出')} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
+          <div className="player-confirm" role="dialog" aria-modal="true" aria-label={t(confirmAsk.title)} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
             <div className="player-confirm-title">
               <Trash2 size={17} />
               {t(confirmAsk.title)}
             </div>
             <div className="player-confirm-msg">
-              <p>{t("共 ")}{t(confirmAsk.count)}{t(" 个任务，其中 ")}{t(confirmAsk.withFile)}{t(" 个已下载完成")}{t(confirmAsk.estBytes > 0 ? `（约 ${fmtSize(confirmAsk.estBytes)}）` : '')}。</p>
-              <label className="dm-confirm-check">
-                <input
-                  type="checkbox"
-                  checked={!!confirmAsk._del}
-                  onChange={(e) => setConfirmAsk({ ...confirmAsk, _del: e.target.checked })}
-                />
-                <span>{t("同时删除本地文件")}{t(confirmAsk.estBytes > 0 ? `（释放约 ${fmtSize(confirmAsk.estBytes)}）` : '')}
-                </span>
-              </label>
-              <p className="dm-confirm-hint">{t("不勾选则只移除任务记录，磁盘上的视频文件会保留（可在文件管理器里自行管理）。")}</p>
+              {confirmAsk.count > 0 ? (
+                <>
+                  <p>{t("共 ")}{t(confirmAsk.count)}{t(" 个分集任务，其中 ")}{t(confirmAsk.withFile)}{t(" 个已下载完成")}{t(confirmAsk.estBytes > 0 ? `（约 ${fmtSize(confirmAsk.estBytes)}）` : '')}。</p>
+                  <label className="dm-confirm-check">
+                    <input
+                      type="checkbox"
+                      checked={!!confirmAsk._del}
+                      onChange={(e) => setConfirmAsk({ ...confirmAsk, _del: e.target.checked })}
+                    />
+                    <span>{t("同时删除本地分集文件")}{t(confirmAsk.estBytes > 0 ? `（释放约 ${fmtSize(confirmAsk.estBytes)}）` : '')}</span>
+                  </label>
+                  <p className="dm-confirm-hint">{t("不勾选则只移除任务记录，磁盘上的视频文件会保留。")}</p>
+                </>
+              ) : (
+                <p>{t("将移除该剧的合并记录，已生成的合并视频文件仍保留在磁盘上。")}</p>
+              )}
             </div>
             <div className="player-confirm-foot">
               <button className="btn btn-outline" onClick={() => setConfirmAsk(null)}>{t("取消")}</button>
@@ -917,7 +667,7 @@ function DownloadManager({ onNavigate, active = true }) {
                   await fn(del);
                 }}
               >
-                {t(confirmAsk._del ? '删除任务和文件' : '仅删除记录')}
+                {t(confirmAsk._del ? '删除任务和文件' : '移除记录')}
               </button>
             </div>
           </div>

@@ -1,6 +1,6 @@
 {
   "name": "hongguo-downloader",
-  "version": "9.0.0",
+  "version": "9.1.0",
   "description": "红果短剧播放与下载",
   "main": "main.js",
   "license": "GPL-3.0",
@@ -54,7 +54,7 @@
     "source-map-js": "1.2.2"
   },
   "build": {
-    "appId": "io.github.jackotom.hongguo-drama-mac",
+    "appId": "io.github.angrydust.hongguo-drama-mac",
     "productName": "红果短剧",
     "afterPack": "scripts/after-pack-mac-l10n.cjs",
     "directories": {
@@ -76,7 +76,7 @@
     "asarUnpack": [
       "build/sdk-playback/**/*"
     ],
-    "artifactName": "hongguo-downloader-9.0-${os}-${arch}.${ext}",
+    "artifactName": "hongguo-downloader-9.1-${os}-${arch}.${ext}",
     "win": {
       "files": [
         "build/sdk-playback/win32-${arch}/hongguo-sdk-playback.exe"
@@ -123,7 +123,7 @@
       ]
     },
     "portable": {
-      "artifactName": "${productName}-9.0-便携版.${ext}"
+      "artifactName": "${productName}-9.1-便携版.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -131,7 +131,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "红果短剧下载器",
-      "artifactName": "hongguo-downloader-9.0-win-x64-setup.${ext}"
+      "artifactName": "hongguo-downloader-9.1-win-x64-setup.${ext}"
     },
     "mac": {
       "files": [
@@ -205,7 +205,7 @@
     },
     "publish": {
       "provider": "github",
-      "owner": "jackotom",
+      "owner": "angrydust",
       "repo": "hongguo-drama"
     },
     "linux": {
@@ -249,7 +249,7 @@
         }
       ],
       "syncDesktopName": true,
-      "artifactName": "hongguo-downloader-9.0-linux-x64.${ext}",
+      "artifactName": "hongguo-downloader-9.1-linux-x64.${ext}",
       "extraFiles": [
         {
           "from": "build/linux-AppRun.sh",
@@ -260,13 +260,13 @@
     "appImage": {
       "executableArgs": []
     },
-    "buildVersion": "9.0.1"
+    "buildVersion": "9.1.1"
   },
   "engines": {
     "node": ">=22.12"
   },
   "desktopName": "hongguo-drama.desktop",
-  "homepage": "https://github.com/jackotom/hongguo-drama",
-  "bugs": "https://github.com/jackotom/hongguo-drama/issues"
+  "homepage": "https://github.com/angrydust/hongguo-drama",
+  "bugs": "https://github.com/angrydust/hongguo-drama/issues"
 }
 

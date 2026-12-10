@@ -78,6 +78,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 红果解析与下载
   hongguoResolve: (input) => ipcRenderer.invoke('hongguo-resolve', input),
   hongguoDownloadBatch: (payload) => ipcRenderer.invoke('hongguo-download-batch', payload),
+  downloadSeriesFull: (payload) => ipcRenderer.invoke('download-series-full', payload),
+  onSeriesWorkflowDone: (cb) => {
+    const listener = (_event, data) => cb(data);
+    ipcRenderer.on('series-workflow-done', listener);
+    return () => ipcRenderer.removeListener('series-workflow-done', listener);
+  },
   downloadSeriesToNas: (seriesId, quality, options) => ipcRenderer.invoke('download-series-to-nas', seriesId, quality, options),
   onNasExportDone: cb => {
     const listener = (_event, data) => cb(data);

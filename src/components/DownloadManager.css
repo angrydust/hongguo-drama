@@ -475,3 +475,139 @@
 .dm-series-filter { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
 .dm-series-filter label { font-size: 13px; color: var(--text-muted, inherit); white-space: nowrap; }
 .dm-series-filter select { height: 35px; min-width: 0; max-width: min(520px, 100%); flex: 1; }
+
+/* ===== 按剧分组卡片 ===== */
+.dm-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dm-group-card {
+  border-radius: var(--radius);
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.dm-group-card.dm-group-downloading,
+.dm-group-card.dm-group-merging {
+  border-color: var(--accent-border);
+}
+
+.dm-group-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+}
+
+.dm-group-cover {
+  width: 48px;
+  height: 64px;
+  border-radius: 6px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--bg-inset);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dm-group-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.dm-group-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dm-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dm-group-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dm-group-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.dm-group-merged-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--success);
+  font-weight: 500;
+}
+
+.dm-group-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dm-group-episodes {
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-inset);
+  padding: 8px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.dm-episode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  font-size: 13px;
+}
+
+.dm-episode-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.dm-episode-name {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.dm-episode-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}

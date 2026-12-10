@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="最新公开版本" src="https://img.shields.io/github/v/release/jackotom/hongguo-drama?style=flat-square"></a>
+  <a href="https://github.com/angrydust/hongguo-drama/releases/latest"><img alt="最新公开版本" src="https://img.shields.io/github/v/release/angrydust/hongguo-drama?style=flat-square"></a>
   <img alt="macOS 13 或更新版本" src="https://img.shields.io/badge/macOS-13%2B-555555?style=flat-square">
   <img alt="Apple 芯片 Mac、Intel Mac、Windows x64 与 Linux x64" src="https://img.shields.io/badge/platforms-Mac_arm64_%2F_x64_%C2%B7_Windows_x64_%C2%B7_Linux_x64-55746b?style=flat-square">
   <img alt="数据和记录保存在本机" src="https://img.shields.io/badge/data-%E6%9C%AC%E6%9C%BA%E4%BF%9D%E5%AD%98-2f6f62?style=flat-square">
@@ -30,7 +30,7 @@
   <a href="#功能一览">功能详情</a> ·
   <a href="#界面预览">界面预览</a> ·
   <a href="#常见问题">常见问题</a> ·
-  <a href="https://github.com/jackotom/hongguo-drama/issues">反馈问题</a>
+  <a href="https://github.com/angrydust/hongguo-drama/issues">反馈问题</a>
 </p>
 
 ## 核心功能
@@ -50,7 +50,7 @@
 - **使用边界**：使用者应自行遵守适用法律法规、平台服务条款及权利人的授权要求，不得利用本项目绕过付费、访问权限或其他保护措施，也不得进行未经授权的内容下载、复制、传播、商业经营或其他侵权行为。“学习研究”不免除使用者应承担的相关义务与责任。
 - **服务与账号风险**：第三方接口可能随时变更、限制或停止服务，本项目不保证内容的准确性、完整性、可用性或持续维护。使用非官方客户端可能出现播放失败、数据同步异常或账号访问受限，请自行评估后使用。
 - **责任范围**：本项目按现状提供，不作额外保证。在适用法律允许的范围内，开发者不对因使用或无法使用本项目造成的损失承担责任；本声明不排除或限制依法不能免除的责任。
-- **权利反馈**：如权利人认为本项目涉及侵权或不当使用，请通过 [Issue](https://github.com/jackotom/hongguo-drama/issues) 提交相关说明和权属依据。维护者将在核实后及时处理，包括移除相关内容或停用相关功能。请勿在公开反馈中提交账号凭据或其他敏感信息。
+- **权利反馈**：如权利人认为本项目涉及侵权或不当使用，请通过 [Issue](https://github.com/angrydust/hongguo-drama/issues) 提交相关说明和权属依据。维护者将在核实后及时处理，包括移除相关内容或停用相关功能。请勿在公开反馈中提交账号凭据或其他敏感信息。
 
 ## 下载与安装
 
@@ -65,12 +65,12 @@
 
 | 平台 | 9.0 正式附件 | 说明 |
 |---|---|---|
-| **Apple 芯片 Mac**（M1–M4，macOS 13+） | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/Hongguo-9.0-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-arm64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
-| **Intel Mac**（x64，macOS 13+） | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/Hongguo-9.0-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-x64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
-| **Windows x64** | [安装版](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64-setup.exe) · [便携 EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64.exe) · [便携 ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64.zip) | 云端构建；EXE 未签名 |
-| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-linux-x64.AppImage) | 云端构建；赋予执行权限后运行 |
+| **Apple 芯片 Mac**（M1–M4，macOS 13+） | [DMG](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/Hongguo-9.0-mac-arm64.dmg) · [ZIP](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-arm64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
+| **Intel Mac**（x64，macOS 13+） | [DMG](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/Hongguo-9.0-mac-x64.dmg) · [ZIP](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-x64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
+| **Windows x64** | [安装版](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64-setup.exe) · [便携 EXE](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64.exe) · [便携 ZIP](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64.zip) | 云端构建；EXE 未签名 |
+| **Linux x64** | [AppImage](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-linux-x64.AppImage) | 云端构建；赋予执行权限后运行 |
 
-[9.0 发行页](https://github.com/jackotom/hongguo-drama/releases/tag/v9.0) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/SHA256SUMS.txt) · [精确源码](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-drama-9.0-source.zip)。上游部分片源仍可能限流、404、仅预览、空响应或 CDN 超时，不保证所有内容永久可播。
+[9.0 发行页](https://github.com/angrydust/hongguo-drama/releases/tag/v9.0) · [SHA256](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/SHA256SUMS.txt) · [精确源码](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-drama-9.0-source.zip)。上游部分片源仍可能限流、404、仅预览、空响应或 CDN 超时，不保证所有内容永久可播。
 
 > **Android手机APK／Android TV版：** 请前往 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 下载。该项目独立维护；版本、兼容性与测试状态以该项目发布页为准，不计入本项目的四平台附件或验收。
 
@@ -259,7 +259,7 @@ https://github.com/user-attachments/assets/b95f4f60-b57c-495f-a30e-62ac2b0bda11
 
 视频使用 1.3 正式前端和隔离的演示资料；播放器画面为短剧封面演示，集数、榜单、评分、评论与日期不代表真实平台数据。
 
-[下载三分钟介绍视频（1080p，约6 MB）](https://github.com/jackotom/hongguo-drama/releases/download/v1.3/Hongguo-1.3-Complete-Intro-3min.mp4)
+[下载三分钟介绍视频（1080p，约6 MB）](https://github.com/angrydust/hongguo-drama/releases/download/v1.3/Hongguo-1.3-Complete-Intro-3min.mp4)
 
 </details>
 
@@ -299,7 +299,7 @@ https://github.com/user-attachments/assets/b95f4f60-b57c-495f-a30e-62ac2b0bda11
 
 ### 如何反馈问题？
 
-到 [Issues](https://github.com/jackotom/hongguo-drama/issues) 提供应用版本、操作系统与芯片类型、来源、复现步骤和错误提示。截图与日志请移除账号信息、Cookie、代理凭据及个人文件路径。
+到 [Issues](https://github.com/angrydust/hongguo-drama/issues) 提供应用版本、操作系统与芯片类型、来源、复现步骤和错误提示。截图与日志请移除账号信息、Cookie、代理凭据及个人文件路径。
 
 ## 构建与开发
 
@@ -311,7 +311,7 @@ https://github.com/user-attachments/assets/b95f4f60-b57c-495f-a30e-62ac2b0bda11
 应用使用 **Electron + React + Node.js**。构建需要 Node.js **22.12 或更新版本**、npm、Apple Command Line Tools、`pkg-config`，以及可用的 `make`、`git`、`curl`。构建脚本不会自动安装这些系统依赖。
 
 ```sh
-git clone https://github.com/jackotom/hongguo-drama.git
+git clone https://github.com/angrydust/hongguo-drama.git
 cd hongguo-drama
 npm ci
 npm run build:mac
@@ -332,7 +332,7 @@ npm run build:mac
 
 Mac 包内置的 FFmpeg / FFprobe 基于 **FFmpeg 9.0.2** 与 **x264 `b35605ace3ddf7c1a5d67a2eb553f034aef41d55`** 的未修改源码编译。此构建为 **GPLv3-or-later**，仅静态链接 x264，保留 VideoToolbox，未启用 `nonfree`；动态依赖仅为 macOS 系统库，不依赖使用者的 Homebrew 环境。
 
-[各版本的 Release](https://github.com/jackotom/hongguo-drama/releases) 附有**应用源码 ZIP**以及独立的 **FFmpeg/x264 完整对应源码包**，后者包含准确源码归档、构建脚本、清单与许可文本。请按需要的应用版本与平台选择对应附件。只下载 GitHub 自动生成的项目源码归档，不能代替这一媒体工具对应源码包。
+[各版本的 Release](https://github.com/angrydust/hongguo-drama/releases) 附有**应用源码 ZIP**以及独立的 **FFmpeg/x264 完整对应源码包**，后者包含准确源码归档、构建脚本、清单与许可文本。请按需要的应用版本与平台选择对应附件。只下载 GitHub 自动生成的项目源码归档，不能代替这一媒体工具对应源码包。
 
 - [FFmpeg 来源、源码校验值与构建说明](build/ffmpeg/MACOS-NOTICE.txt)
 - [准确版本与构建配置](build/ffmpeg/MACOS-VERSIONS.txt)
@@ -357,7 +357,7 @@ FFmpeg 二进制不提交到 Git。重新分发编译包时，请按 GPL 要求�
 | --- | --- |
 | [N3urda（NANA）](https://github.com/N3urda) | 维护上游 hongguoTV，提交并组织 [PR #60](https://github.com/N3urda/hongguoTV/pull/60) 的播放恢复发行。 |
 | [ermilylu](https://github.com/N3urda/hongguoTV/commit/18c37c2afd0567520135abcae312352542f09083) | 纯 Kotlin Android v5 签名核心、合成向量及上游播放验证的公开 Git 作者；本项目 7.5 据此移植纯 JavaScript 实现。账号尚未关联，保留原始署名。 |
-| [WEP-56](https://github.com/WEP-56) | 在 [Issue #162](https://github.com/jackotom/hongguo-drama/issues/162#issuecomment-6915976249) 提供上游 PR 线索，帮助定位播放恢复方案。 |
+| [WEP-56](https://github.com/WEP-56) | 在 [Issue #162](https://github.com/angrydust/hongguo-drama/issues/162#issuecomment-6915976249) 提供上游 PR 线索，帮助定位播放恢复方案。 |
 
 以上按实际贡献致谢。GitHub 右侧 Contributors 由提交历史与账号关联自动生成，此名单不改变提交作者或统计。
 
@@ -367,9 +367,9 @@ FFmpeg 二进制不提交到 Git。重新分发编译包时，请按 GPL 要求�
 
 ### 8.6
 
-- **[@tenyi](https://github.com/tenyi)**：通过 [PR #225](https://github.com/jackotom/hongguo-drama/pull/225) 新增繁體中文（台灣）語系、完整台灣在地化翻譯與 macOS 多語系應用名稱支援。
-- **[@GreenLv](https://github.com/GreenLv)**：报告 [Issue #224](https://github.com/jackotom/hongguo-drama/issues/224) 并通过 [PR #226](https://github.com/jackotom/hongguo-drama/pull/226) 修复 macOS 播放兼容回退与 Anime4K GPU 资源释放问题。
-- **[@SunMoonStar2000](https://github.com/SunMoonStar2000)**：通过 [Issue #223](https://github.com/jackotom/hongguo-drama/issues/223) 定位并提供 Linux Wayland 会话下隐身小窗消失的修复方案。
+- **[@tenyi](https://github.com/tenyi)**：通过 [PR #225](https://github.com/angrydust/hongguo-drama/pull/225) 新增繁體中文（台灣）語系、完整台灣在地化翻譯與 macOS 多語系應用名稱支援。
+- **[@GreenLv](https://github.com/GreenLv)**：报告 [Issue #224](https://github.com/angrydust/hongguo-drama/issues/224) 并通过 [PR #226](https://github.com/angrydust/hongguo-drama/pull/226) 修复 macOS 播放兼容回退与 Anime4K GPU 资源释放问题。
+- **[@SunMoonStar2000](https://github.com/SunMoonStar2000)**：通过 [Issue #223](https://github.com/angrydust/hongguo-drama/issues/223) 定位并提供 Linux Wayland 会话下隐身小窗消失的修复方案。
 
 <details>
 <summary>展开全部 82 位问题反馈者</summary>
@@ -385,11 +385,11 @@ GitHub 右侧 Contributors 按真实提交历史自动生成；本节单独向 P
 
 ### 7.1
 
-- **[anupam-orbis](https://github.com/anupam-orbis)**：通过[PR #140](https://github.com/jackotom/hongguo-drama/pull/140)提供follow-redirects依赖锁更新，7.1采纳实际版本1.16.3；本项目另补重定向安全回归。
+- **[anupam-orbis](https://github.com/anupam-orbis)**：通过[PR #140](https://github.com/angrydust/hongguo-drama/pull/140)提供follow-redirects依赖锁更新，7.1采纳实际版本1.16.3；本项目另补重定向安全回归。
 
 ### 4.1
 
-- **[jayeeliu](https://github.com/jayeeliu)**：通过 [PR #61](https://github.com/jackotom/hongguo-drama/pull/61) 提出并提供随批量下载导出弹幕、评论、剧评 JSON 的初始实现。4.1 在审查基础上重新接入实际视频任务路径，修复异步结果与部分弹幕重试问题；原 PR 未直接合并，保留其功能贡献署名。
+- **[jayeeliu](https://github.com/jayeeliu)**：通过 [PR #61](https://github.com/angrydust/hongguo-drama/pull/61) 提出并提供随批量下载导出弹幕、评论、剧评 JSON 的初始实现。4.1 在审查基础上重新接入实际视频任务路径，修复异步结果与部分弹幕重试问题；原 PR 未直接合并，保留其功能贡献署名。
 
 ## 上游、许可证与使用边界
 

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/jackotom/hongguo-drama?style=flat-square"></a>
+  <a href="https://github.com/angrydust/hongguo-drama/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/angrydust/hongguo-drama?style=flat-square"></a>
   <img alt="macOS 13+" src="https://img.shields.io/badge/macOS-13%2B-555555?style=flat-square">
   <img alt="macOS arm64 / x64 · Windows x64 · Linux x64" src="https://img.shields.io/badge/platforms-Mac_arm64_%2F_x64_%C2%B7_Windows_x64_%C2%B7_Linux_x64-55746b?style=flat-square">
   <img alt="Local Storage" src="https://img.shields.io/badge/data-local_only-2f6f62?style=flat-square">
@@ -30,7 +30,7 @@
   <a href="#keyboard-shortcuts">Shortcuts</a> ·
   <a href="#preview">Preview</a> ·
   <a href="#faq">FAQ</a> ·
-  <a href="https://github.com/jackotom/hongguo-drama/issues">Issues</a>
+  <a href="https://github.com/angrydust/hongguo-drama/issues">Issues</a>
 </p>
 
 ## Core Features
@@ -51,7 +51,7 @@ This project is an unofficial desktop client independently maintained by an indi
 - **Usage Boundaries**: Users must comply with applicable laws, platform terms of service, and rights holders' requirements. Do not use this app to bypass paywalls, access controls, or DRM, or for unauthorized redistribution or commercial use.
 - **Service & Account Risks**: Third-party endpoints may change, rate-limit, or stop working at any time. Availability and continuous maintenance are not guaranteed.
 - **Limitation of Liability**: Provided "as is" without warranty of any kind, to the extent permitted by applicable law.
-- **Rights Holder Feedback**: If you are a rights holder and believe this project infringes your rights, please open an [Issue](https://github.com/jackotom/hongguo-drama/issues) with details and proof of ownership. Do not post credentials or sensitive personal data publicly.
+- **Rights Holder Feedback**: If you are a rights holder and believe this project infringes your rights, please open an [Issue](https://github.com/angrydust/hongguo-drama/issues) with details and proof of ownership. Do not post credentials or sensitive personal data publicly.
 
 ## Download & Install
 
@@ -66,12 +66,12 @@ Highlights in v9.0:
 
 | Platform | v9.0 Assets | Notes |
 |---|---|---|
-| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/Hongguo-9.0-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/Hongguo-9.0-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64.zip) | Cloud build; unsigned EXE |
-| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-linux-x64.AppImage) | Cloud build; mark executable before running |
+| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/Hongguo-9.0-mac-arm64.dmg) · [ZIP](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/Hongguo-9.0-mac-x64.dmg) · [ZIP](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Windows x64** | [Installer](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64-setup.exe) · [Portable EXE](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64.exe) · [Portable ZIP](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64.zip) | Cloud build; unsigned EXE |
+| **Linux x64** | [AppImage](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-linux-x64.AppImage) | Cloud build; mark executable before running |
 
-[v9.0 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v9.0) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/SHA256SUMS.txt) · [Exact Source](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-drama-9.0-source.zip).
+[v9.0 Release Page](https://github.com/angrydust/hongguo-drama/releases/tag/v9.0) · [SHA256](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/SHA256SUMS.txt) · [Exact Source](https://github.com/angrydust/hongguo-drama/releases/download/v9.0/hongguo-drama-9.0-source.zip).
 
 > **Android Phone APK / Android TV:** Please download from [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) (independently maintained).
 
@@ -127,14 +127,14 @@ All shortcuts can be customized in **Settings → Playback Shortcuts**.
   - Windows Portable: `data\` alongside the executable
   - Linux: `~/.config/hongguo-downloader/`
 - **How do I switch interface language?** The app defaults to Chinese on Chinese system locales (`zh*`) and English on all other locales (reading `LC_ALL` / `LC_MESSAGES` / `LANG` on Linux). You can override this anytime in **Settings → Language**.
-- **How do I report a bug?** Open an [Issue](https://github.com/jackotom/hongguo-drama/issues) with your app version, OS/architecture, source, reproduction steps, and error message (strip any personal paths or proxy credentials).
+- **How do I report a bug?** Open an [Issue](https://github.com/angrydust/hongguo-drama/issues) with your app version, OS/architecture, source, reproduction steps, and error message (strip any personal paths or proxy credentials).
 
 ## Building from Source
 
 Built with **Electron + React + Node.js** (requires Node.js 22.12+).
 
 ```sh
-git clone https://github.com/jackotom/hongguo-drama.git
+git clone https://github.com/angrydust/hongguo-drama.git
 cd hongguo-drama
 npm ci
 npm run dev

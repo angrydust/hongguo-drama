@@ -110,7 +110,7 @@ let pendingUpdateOperations = 0;
 let quitCleanup = null;
 let quitReady = false;
 let mergeTempCleanup = null;
-const UPDATE_BLOCKED_CHANNELS = new Set(['hongguo-download-batch', 'download-single-episode', 'download-following-episodes', 'download-series-to-nas', 'retry-task', 'retry-tasks', 'resume-all', 'merge-series', 'transcode-for-playback', 'prepare-online-play', 'start-casting', 'save-settings', 'set-boss-key']);
+const UPDATE_BLOCKED_CHANNELS = new Set(['hongguo-download-batch', 'download-series-full', 'download-single-episode', 'download-following-episodes', 'download-series-to-nas', 'retry-task', 'retry-tasks', 'resume-all', 'merge-series', 'transcode-for-playback', 'prepare-online-play', 'start-casting', 'save-settings', 'set-boss-key']);
 const ipcMain = {
   ...createIpcBoundary({
     rawIpcMain,
@@ -955,7 +955,7 @@ async function executeHongguoDownload(task) {
     const settings = getCurrentSettings();
     // Old and retried tasks retain their original policy, independent of new defaults.
     const quality = normalizeDownloadQuality(task.downloadQuality);
-    const allowLowerQuality = quality !== 'auto' && numeric;
+    const allowLowerQuality = quality !== 'auto';
     const notifyQuality = pixels => {
       const lower = allowLowerQuality && pixels > 0 && pixels < Number.parseInt(quality, 10);
       const notice = lower ? `正在下载更低质量片源：${pixels}P（原选 ${quality.toUpperCase()}）` : '';
@@ -993,7 +993,7 @@ async function executeHongguoDownload(task) {
     source.token.throwIfRequested();
     if (fs.existsSync(finalPath)) {
       if (!hasCompleteTaskFile(task)) throw new Error('已有本地文件不完整或路径冲突，文件已保留，请先自行检查或移除');
-      task.actualQuality = await verifyDownloadQuality(finalPath, quality, true);
+      task.actualQuality = await verifyDownloadQuality(finalPath, allowLowerQuality ? 'auto' : quality, true);
       source.token.throwIfRequested();
       await completeNasExports(task);
       source.token.throwIfRequested();
@@ -1001,6 +1001,7 @@ async function executeHongguoDownload(task) {
       task.status = 'completed'; task.progress = 100; task.endTime = Date.now();
       delete task.sourceRetries; delete task.sourceRetryLimit;
       saveDownloadTasks(); sendToRenderer('download-completed', { id, path: finalPath });
+      maybeTriggerAutoMerge(task.hongguoInfo?.series_id);
       return;
     }
     temporary = await createDownloadTemporary(downloadDir, { owner:downloadTemporaryOwner(task), onChange:record => {
@@ -1033,7 +1034,7 @@ async function executeHongguoDownload(task) {
           finally { cached.disk.readers--; disposeOnlineDisk(cached); }
         } else await fsp.writeFile(tmpPath, cached.buffer, { mode: 0o600 });
         source.token.throwIfRequested();
-        try { task.actualQuality = await verifyDownloadQuality(tmpPath, quality, false, true, source.token); }
+        try { task.actualQuality = await verifyDownloadQuality(tmpPath, allowLowerQuality ? 'auto' : quality, false, true, source.token); }
         catch (_) {
           source.token.throwIfRequested();
           rejectedCaches.add(cached);
@@ -1188,6 +1189,7 @@ async function executeHongguoDownload(task) {
     delete task.sourceRetries; delete task.sourceRetryLimit;
     if (task.qualityNotice) task.qualityNotice = task.qualityNotice.replace('正在下载', '已下载');
     saveDownloadTasks(); sendToRenderer('download-completed', { id, path: finalPath, actualQuality: task.actualQuality, qualityNotice: task.qualityNotice || '' });
+    maybeTriggerAutoMerge(task.hongguoInfo?.series_id);
   } catch (error) {
     if (writer && !writer.destroyed) writer.destroy();
     task.qualityNotice = '';
@@ -1199,6 +1201,7 @@ async function executeHongguoDownload(task) {
         delete task.error; delete task.sourceRetries; delete task.sourceRetryLimit;
         saveDownloadTasks();
         sendToRenderer('download-completed', { id, path: finalPath, actualQuality: task.actualQuality, qualityNotice: task.qualityNotice || '' });
+        maybeTriggerAutoMerge(task.hongguoInfo?.series_id);
         return;
       } catch (_) { /* Fall through to the normal cancellation/error state. */ }
     }
@@ -3125,7 +3128,83 @@ function collectSeriesEpisodeFiles(seriesId, seriesTitle) {
   };
 }
 
-ipcMain.handle('merge-series', async (event, seriesId, outputName, options) => {
+const autoMergeSeries = new Set();
+const autoMergeQueue = [];
+
+function sendWorkflowNotification({ title, body, success, seriesId, seriesTitle, outputPath = '', outputName = '', total = 0 }) {
+  try {
+    if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+      const notice = new Notification({ title, body });
+      notice.on('click', () => {
+        if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+          sendToRenderer('navigate', { page: 'manager' });
+        }
+      });
+      notice.show();
+    }
+  } catch (error) {
+    console.warn('[Notify] 发送系统通知失败:', error.message);
+  }
+  sendToRenderer('series-workflow-done', {
+    success: !!success,
+    seriesId: String(seriesId || ''),
+    seriesTitle: String(seriesTitle || ''),
+    outputPath,
+    outputName,
+    total,
+    message: body || title,
+  });
+}
+
+function drainAutoMergeQueue() {
+  if (mergeTasks.some(t => t.status === 'running')) return;
+  while (autoMergeQueue.length > 0) {
+    const nextSid = autoMergeQueue.shift();
+    if (!nextSid) continue;
+    startMergeSeries(nextSid, '', { compatible: false, deleteSources: true, autoMerge: true }).then((result) => {
+      if (!result?.success) {
+        const entry = seriesRegistry.find(s => String(s.series_id) === nextSid);
+        const title = entry?.series_title || downloadTasks.find(t => String(t.hongguoInfo?.series_id) === nextSid)?.hongguoInfo?.series_title || '未命名短剧';
+        autoMergeSeries.delete(nextSid);
+        sendWorkflowNotification({
+          title: `《${title}》自动合并未启动`,
+          body: result?.error || '未能自动合并分集，请在下载管理中手动重试。',
+          success: false,
+          seriesId: nextSid,
+          seriesTitle: title,
+        });
+        setImmediate(drainAutoMergeQueue);
+      }
+    }).catch((error) => {
+      autoMergeSeries.delete(nextSid);
+      console.error('[Merge] 自动合并启动异常:', error.message);
+      setImmediate(drainAutoMergeQueue);
+    });
+    break;
+  }
+}
+
+function maybeTriggerAutoMerge(seriesId) {
+  const sid = String(seriesId || '');
+  if (!sid) return;
+  const seriesTasks = downloadTasks.filter(task => String(task.hongguoInfo?.series_id) === sid);
+  if (!seriesTasks.length) return;
+  const wantsAutoMerge = autoMergeSeries.has(sid) || seriesTasks.some(task => task.autoMerge === true);
+  if (!wantsAutoMerge) return;
+  const allCompleted = seriesTasks.every(task => task.status === 'completed');
+  if (!allCompleted) return;
+  if (mergeTasks.some(task => task.status === 'running' && String(task.seriesId) === sid)) return;
+  if (autoMergeQueue.includes(sid)) return;
+  autoMergeSeries.add(sid);
+  autoMergeQueue.push(sid);
+  drainAutoMergeQueue();
+}
+
+async function startMergeSeries(seriesId, outputName, options = {}) {
   try {
     if (mergeTempCleanup) await mergeTempCleanup;
     const sid = String(seriesId);
@@ -3173,6 +3252,7 @@ ipcMain.handle('merge-series', async (event, seriesId, outputName, options) => {
     const id = 'merge_' + randomUUID();
     const task = { id, seriesId: sid, seriesTitle, output, outputName: path.basename(output), total: ordered.length,
       deleteSourcesAfterMerge: options?.deleteSources === true,
+      autoMerge: options?.autoMerge === true,
       done: 0, checked: 0, progress: 0, status: 'running', stage: 'checking', stageText: '检查分集', totalBytes,
       totalDuration: 0, codecWarning: '', error: '', startTime: Date.now(), elapsedSeconds: 0, speed: 0, etaSeconds: null };
     mergeTasks.unshift(task);
@@ -3211,16 +3291,49 @@ ipcMain.handle('merge-series', async (event, seriesId, outputName, options) => {
         task.error = task.cancelled ? '已取消' : error.message;
       } finally {
         task.endTime = Date.now();
+        autoMergeSeries.delete(sid);
+        for (const dlTask of downloadTasks) {
+          if (String(dlTask.hongguoInfo?.series_id) === sid && dlTask.autoMerge) delete dlTask.autoMerge;
+        }
+        try { saveDownloadTasks(); } catch (_) {}
         if (!saveMergeTasks()) task.storageWarning = '合并记录未保存，导出文件状态请以磁盘为准';
         sendToRenderer(task.status === 'completed' ? 'merge-completed' : 'merge-failed', {
           id, path: output, error: task.error, verified: task.verified, storageWarning: task.storageWarning,
           cleanedCount: task.cleanedCount || 0, cleanedBytes: task.cleanedBytes || 0, cleanupWarning: task.cleanupWarning || '',
         });
+        if (options?.autoMerge === true && !task.cancelled) {
+          if (task.status === 'completed') {
+            sendWorkflowNotification({
+              title: `《${seriesTitle}》下载并合并完成`,
+              body: `共 ${task.total} 集已合并为单个文件：${task.outputName}`,
+              success: true,
+              seriesId: sid,
+              seriesTitle,
+              outputPath: output,
+              outputName: task.outputName,
+              total: task.total,
+            });
+          } else {
+            sendWorkflowNotification({
+              title: `《${seriesTitle}》合并失败`,
+              body: task.error || '合并过程中出现错误，请在下载管理中重试。',
+              success: false,
+              seriesId: sid,
+              seriesTitle,
+              total: task.total,
+            });
+          }
+        }
+        setImmediate(drainAutoMergeQueue);
       }
     })().catch(error => console.error('[Merge] 任务通知失败:', error.message)).finally(() => mergeRuns.delete(id));
     mergeRuns.set(id, run);
     return { success: true, id, output, outputName: task.outputName, count: ordered.length, totalBytes, totalDuration: 0, codecWarning: '' };
   } catch (error) { return { success: false, error: error.message }; }
+}
+
+ipcMain.handle('merge-series', async (event, seriesId, outputName, options) => {
+  return startMergeSeries(seriesId, outputName, options);
 });
 
 ipcMain.handle('cancel-merge', async (event, id) => {
@@ -4575,7 +4688,7 @@ ipcMain.handle('decode-capability', async () => ({
  * 把若干集加入下载队列（批量下载与播放器「下载本集」共用）。
  * 返回新建的任务数。
  */
-async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality, nasDestination }) {
+async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality, nasDestination, autoMerge = false }) {
   if (!Array.isArray(episodes) || episodes.length === 0) return 0;
   const settings = getCurrentSettings();
   const publicEpisodeLimit = typeof seriesRegistry === 'undefined' ? null
@@ -4597,11 +4710,11 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
   const nasReady = new Set();
   for (const ep of episodes) {
     const dup = downloadTasks.find(t => String(t.hongguoInfo?.vid) === String(ep.vid));
-    if (dup && ['pending', 'downloading'].includes(dup.status) && normalizeDownloadQuality(dup.downloadQuality) !== downloadQuality) {
+    if (dup && ['pending', 'downloading'].includes(dup.status) && !autoMerge && normalizeDownloadQuality(dup.downloadQuality) !== downloadQuality) {
       throw new Error('同一集已有其他清晰度的下载任务，请先停止该任务再重新选择');
     }
     if (dup?.status === 'completed' && hasCompleteTaskFile(dup)) {
-      dup.actualQuality = await verifyDownloadQuality(dup.savePath, downloadQuality, true);
+      dup.actualQuality = await verifyDownloadQuality(dup.savePath, autoMerge ? 'auto' : downloadQuality, true);
     }
     if (nasDestination) {
       const finalPath = path.join(nasDestination.directory, nasEpisodeFilename(nasDestination, ep));
@@ -4682,6 +4795,7 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
           downloadQueue = downloadQueue.filter(task => task !== dup);
         }
       }
+      if (autoMerge) dup.autoMerge = true;
       // 已停止或失败的重新入队
       if (dup.status === 'stopped' || dup.status === 'failed' || (dup.status === 'completed' && !hasCompleteTaskFile(dup))) {
         repairTaskDestination(dup);
@@ -4710,6 +4824,7 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
       platform: 'hongguo',
       type: 'hongguo',
       downloadQuality,
+      ...(autoMerge ? { autoMerge: true } : {}),
       ...(metadataWarning ? { metadataWarning } : {}),
       ...(nasDestination ? { nasDestination } : {}),
       ...(directoryIdentity ? { directoryIdentity } : {}),
@@ -4799,6 +4914,50 @@ ipcMain.handle('download-series-to-nas', async (_event, seriesId, quality, optio
     return { success: true, count, copied, warnings, directory: destination.directory };
   } catch (error) { return { success: false, error: error.message || 'NAS 下载提交失败，请检查共享目录后重试' }; }
   finally { nasSubmissions.delete(sid); }
+});
+
+const fullSeriesSubmissions = new Set();
+ipcMain.handle('download-series-full', async (_event, payload = {}) => {
+  const rawSeriesId = payload?.seriesId || payload?.series_id;
+  const sid = String(rawSeriesId || '').trim();
+  if (!sid) return { success: false, error: '缺少剧集 ID' };
+  if (fullSeriesSubmissions.has(sid)) return { success: false, error: '该剧正在提交下载，请稍候' };
+  fullSeriesSubmissions.add(sid);
+  try {
+    let seriesTitle = String(payload?.seriesTitle || payload?.series_title || '').trim();
+    let cover = String(payload?.cover || '').trim();
+    let episodes = Array.isArray(payload?.episodes) && payload.episodes.length ? payload.episodes : null;
+    if (!episodes) {
+      const resolved = await hongguo.fetchEpisodeList(sid, { contentType: payload?.contentType || payload?.content_type });
+      upsertSeriesRegistry(resolved);
+      episodes = Array.isArray(resolved?.episodes) ? resolved.episodes : [];
+      seriesTitle = seriesTitle || resolved?.series_title || '未命名短剧';
+      cover = cover || resolved?.cover || '';
+    }
+    const wanted = episodes
+      .filter(ep => ep && !ep.locked)
+      .slice()
+      .sort((a, b) => (Number(a.vid_index) || 0) - (Number(b.vid_index) || 0));
+    if (!wanted.length) {
+      return { success: false, error: '该剧暂无可下载的公开分集' };
+    }
+    autoMergeSeries.add(sid);
+    const count = await enqueueEpisodes({
+      seriesId: sid,
+      seriesTitle: seriesTitle || '未命名短剧',
+      episodes: wanted,
+      cover,
+      quality: '1080p',
+      autoMerge: true,
+    });
+    maybeTriggerAutoMerge(sid);
+    return { success: true, seriesId: sid, seriesTitle: seriesTitle || '未命名短剧', count, total: wanted.length };
+  } catch (error) {
+    console.error('[DownloadFull] 提交整剧下载失败:', error.message);
+    return { success: false, error: error.message || '提交下载失败，请重试' };
+  } finally {
+    fullSeriesSubmissions.delete(sid);
+  }
 });
 
 ipcMain.handle('hongguo-download-batch', async (event, payload) => {

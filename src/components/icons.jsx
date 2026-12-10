@@ -173,6 +173,12 @@ export const ChevronDown = (p) => (
   </svg>
 );
 
+export const ChevronUp = (p) => (
+  <svg {...baseProps(p.size, p.strokeWidth, p.className, p.style)}>
+    <polyline points="18 15 12 9 6 15" />
+  </svg>
+);
+
 export const ExternalLink = (p) => (
   <svg {...baseProps(p.size, p.strokeWidth, p.className, p.style)}>
     <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
