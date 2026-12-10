@@ -627,7 +627,19 @@ function pumpQueue() {
       .sort((a, b) => Number(a.hongguoInfo.vid_index) - Number(b.hongguoInfo.vid_index));
     slots.forEach((index, order) => { downloadQueue[index] = episodes[order]; });
   }
-  for (const task of downloadQueue) repairTaskDestination(task);
+  const pathVids = new Map();
+  for (const item of downloadTasks) {
+    if (!item?.savePath) continue;
+    const vidKey = String(item.hongguoInfo?.vid);
+    const existing = pathVids.get(item.savePath);
+    if (existing === undefined) pathVids.set(item.savePath, vidKey);
+    else if (existing !== vidKey) pathVids.set(item.savePath, '__conflict__');
+  }
+  for (const task of downloadQueue) {
+    if (task.pathConflict || (task.savePath && pathVids.get(task.savePath) === '__conflict__')) {
+      repairTaskDestination(task);
+    }
+  }
   const cooldown = hongguoDownloadReadyAt - Date.now();
   while (activeDownloads < MAX_CONCURRENT_DOWNLOADS) {
     const index = downloadQueue.findIndex(task => !runningDownloads.has(task.id) && !runningDownloadPaths.has(task.savePath)
@@ -819,9 +831,33 @@ function resumeAllTasks() {
   const changed = downloadTasks.filter((task) => task.status === 'stopped' || task.status === 'failed' || task.status === 'pending'
     || (task.status === 'completed' && !hasCompleteTaskFile(task)));
   const snapshot = snapshotQueueTasks(changed);
+  const queuedIds = new Set(downloadQueue.map((t) => t.id));
+  const recreatedDirs = new Map();
   for (const task of changed) {
     clearSourceRetry(task);
     repairTaskDestination(task);
+    if (!task.nasDestination && typeof fs !== 'undefined' && typeof path !== 'undefined' && typeof readDirectoryIdentity === 'function') {
+      const targetDir = task.customDir || (typeof task.savePath === 'string' ? path.dirname(task.savePath) : '');
+      if (targetDir) {
+        if (recreatedDirs.has(targetDir)) {
+          const identity = recreatedDirs.get(targetDir);
+          if (identity) task.directoryIdentity = identity;
+        } else {
+          let missing = false;
+          try { fs.lstatSync(targetDir); } catch (err) { missing = err?.code === 'ENOENT'; }
+          if (missing) {
+            try {
+              fs.mkdirSync(targetDir, { recursive: true });
+              const identity = readDirectoryIdentity(targetDir);
+              recreatedDirs.set(targetDir, identity);
+              task.directoryIdentity = identity;
+            } catch (_) { recreatedDirs.set(targetDir, null); }
+          } else {
+            recreatedDirs.set(targetDir, null);
+          }
+        }
+      }
+    }
     task.status = 'pending';
     task.progress = 0;
     task.receivedBytes = 0;
@@ -831,7 +867,10 @@ function resumeAllTasks() {
     delete task.cancelSource;
     delete task.writer;
 
-    if (!downloadQueue.some((t) => t.id === task.id)) downloadQueue.push(task);
+    if (!queuedIds.has(task.id)) {
+      downloadQueue.push(task);
+      queuedIds.add(task.id);
+    }
     count++;
   }
   if (count > 0) {
@@ -951,6 +990,10 @@ async function executeHongguoDownload(task) {
     task.status = 'downloading'; task.cancelled = false; task.progress = 0; delete task.retryAt;
     delete task.qualityNotice; delete task.actualQuality; delete task.sourceProvider; delete task.sdkFailure;
     sendToRenderer('download-progress', { id, progress: 0, receivedBytes: 0, totalBytes: 0, qualityNotice: '', actualQuality: null });
+    // Yield briefly so batch retry/resume IPC returns immediately and 20x startups don't block the UI RunLoop.
+    const staggerMs = typeof activeDownloads === 'number' && activeDownloads > 1 ? Math.min(activeDownloads - 1, 20) * 8 : 0;
+    await new Promise((resolve) => setTimeout(resolve, staggerMs));
+    if (task.cancelled || task.status !== 'downloading') return;
     const settings = getCurrentSettings();
     // Old and retried tasks retain their original policy, independent of new defaults.
     const quality = normalizeDownloadQuality(task.downloadQuality);
@@ -5811,6 +5854,37 @@ ipcMain.handle('stop-download', async (event, taskId) => {
   return { success: true };
 });
 
+ipcMain.handle('stop-tasks', async (event, taskIds) => {
+  if (!Array.isArray(taskIds) || taskIds.length === 0) return { success: false, error: '没有要暂停的任务' };
+  const idSet = new Set(taskIds);
+  const targets = downloadTasks.filter((t) => idSet.has(t.id) && (['pending', 'downloading'].includes(t.status) || (t.status === 'failed' && t.retryAt)));
+  if (targets.length === 0) return { success: true, count: 0 };
+
+  const snapshot = snapshotQueueTasks(targets);
+  const now = Date.now();
+  const targetIds = new Set();
+  for (const task of targets) {
+    task.cancelled = true;
+    delete task.retryAt; delete task.sourceRetries; delete task.sourceRetryLimit;
+    task.status = 'stopped';
+    task.error = '';
+    task.endTime = now;
+    targetIds.add(task.id);
+  }
+  downloadQueue = downloadQueue.filter((item) => !targetIds.has(item.id));
+  try { saveDownloadTasks(); }
+  catch (error) { restoreQueueTasks(snapshot); return { success: false, error: error.message, count: 0 }; }
+  for (const task of targets) {
+    clearSourceRetry(task);
+    if (task.cancelSource) { try { task.cancelSource.cancel('用户停止下载'); } catch (_) {} }
+    if (task.writer) { try { task.writer.destroy(); } catch (_) {} }
+    delete task.cancelSource;
+    delete task.writer;
+    sendToRenderer('download-stopped', { id: task.id, path: task.savePath });
+  }
+  return { success: true, count: targets.length };
+});
+
 ipcMain.handle('retry-task', async (event, taskId) => {
   const task = downloadTasks.find((t) => t.id === taskId);
   if (!task) return { success: false, error: '任务不存在' };
@@ -5852,16 +5926,41 @@ ipcMain.handle('retry-task', async (event, taskId) => {
 ipcMain.handle('retry-tasks', async (event, taskIds) => {
   if (!Array.isArray(taskIds) || taskIds.length === 0) return { success: false, error: '没有要重试的任务' };
   let count = 0;
+  const taskById = new Map(downloadTasks.map((t) => [t.id, t]));
   const changed = [];
   for (const taskId of taskIds) {
-    const task = downloadTasks.find((t) => t.id === taskId);
+    const task = taskById.get(taskId);
     if (task && (task.status === 'failed' || task.status === 'stopped' || (task.status === 'completed' && !hasCompleteTaskFile(task)))) changed.push(task);
   }
   const snapshot = snapshotQueueTasks(changed);
+  const queuedIds = new Set(downloadQueue.map((t) => t.id));
+  const recreatedDirs = new Map();
   for (const task of changed) {
     const taskId = task.id;
     clearSourceRetry(task);
     repairTaskDestination(task);
+    if (!task.nasDestination && typeof fs !== 'undefined' && typeof path !== 'undefined' && typeof readDirectoryIdentity === 'function') {
+      const targetDir = task.customDir || (typeof task.savePath === 'string' ? path.dirname(task.savePath) : '');
+      if (targetDir) {
+        if (recreatedDirs.has(targetDir)) {
+          const identity = recreatedDirs.get(targetDir);
+          if (identity) task.directoryIdentity = identity;
+        } else {
+          let missing = false;
+          try { fs.lstatSync(targetDir); } catch (err) { missing = err?.code === 'ENOENT'; }
+          if (missing) {
+            try {
+              fs.mkdirSync(targetDir, { recursive: true });
+              const identity = readDirectoryIdentity(targetDir);
+              recreatedDirs.set(targetDir, identity);
+              task.directoryIdentity = identity;
+            } catch (_) { recreatedDirs.set(targetDir, null); }
+          } else {
+            recreatedDirs.set(targetDir, null);
+          }
+        }
+      }
+    }
     task.status = 'pending';
     task.progress = 0;
     task.receivedBytes = 0;
@@ -5870,7 +5969,10 @@ ipcMain.handle('retry-tasks', async (event, taskIds) => {
     delete task.error;
     delete task.cancelSource;
     delete task.writer;
-    if (!downloadQueue.some((t) => t.id === taskId)) downloadQueue.push(task);
+    if (!queuedIds.has(taskId)) {
+      downloadQueue.push(task);
+      queuedIds.add(taskId);
+    }
     count++;
   }
   if (count > 0) {

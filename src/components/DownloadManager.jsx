@@ -2,14 +2,14 @@ import { t, useLanguage, getLanguage } from '../i18n';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import useDialogKeyboard from './useDialogKeyboard';
 import './DownloadManager.css';
-import { Download, Trash2, RefreshCw, X, Film, Square, Folder, Play, Pause, Layers, ChevronDown, ChevronUp, ExternalLink } from './icons';
+import { Download, Trash2, RefreshCw, X, Film, Folder, Play, Pause, Layers, ChevronDown, ChevronUp, ExternalLink } from './icons';
 
 const STATUS_TEXT = {
   pending: '等待中',
   downloading: '下载中',
   completed: '已完成',
   failed: '失败',
-  stopped: '已停止',
+  stopped: '已暂停',
 };
 
 const GROUP_RANK = {
@@ -22,7 +22,8 @@ const GROUP_RANK = {
 };
 
 const isWaitingRetry = task => task.status === 'failed' && !!task.retryAt;
-const needsManualRetry = task => task.status === 'stopped' || (task.status === 'failed' && !isWaitingRetry(task));
+const isPausedTask = task => task.status === 'stopped';
+const isFailedTask = task => task.status === 'failed' && !isWaitingRetry(task);
 
 function fmtElapsed(seconds) {
   const value = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -66,6 +67,7 @@ function DownloadManager({ onNavigate, active = true }) {
   activeRef.current = active;
   const requests = useRef({ tasks: 0, queue: 0, merges: 0 });
   const refreshInFlightRef = useRef(false);
+  const liveProgressRef = useRef(new Map());
 
   const showToast = useCallback((text, type = 'success') => {
     setToast({ text, type });
@@ -84,7 +86,19 @@ function DownloadManager({ onNavigate, active = true }) {
       const list = await window.electronAPI.getDownloadTasks({ verifyFiles });
       if (!activeRef.current || request !== requests.current.tasks) return;
       if (!Array.isArray(list)) throw new Error('下载任务读取失败，请重试');
-      setTasks(list);
+      const now = Date.now();
+      const live = liveProgressRef.current;
+      const merged = list.map((task) => {
+        const recent = live.get(task.id);
+        if (recent && task.status === 'downloading' && (now - recent.ts) < 2500) {
+          const betterProgress = Math.max(Number(task.progress) || 0, Number(recent.progress) || 0);
+          const betterReceived = Math.max(Number(task.receivedBytes) || 0, Number(recent.receivedBytes) || 0);
+          const betterTotal = Math.max(Number(task.totalBytes) || 0, Number(recent.totalBytes) || 0);
+          return { ...task, progress: betterProgress, receivedBytes: betterReceived, totalBytes: betterTotal };
+        }
+        return task;
+      });
+      setTasks(merged);
       setLoadError('');
     } catch (error) {
       if (activeRef.current && request === requests.current.tasks) setLoadError(error.message || '下载任务读取失败，请重试');
@@ -125,11 +139,11 @@ function DownloadManager({ onNavigate, active = true }) {
       if (batchTimer !== null) return;
       batchTimer = setTimeout(() => {
         batchTimer = null;
-        if (fullRefresh) refresh();
-        else if (patches.size) {
+        if (patches.size) {
           const updates = new Map(patches);
           setTasks(previous => previous.map(task => updates.has(task.id) ? { ...task, ...updates.get(task.id) } : task));
         }
+        if (fullRefresh) refresh();
         if (queueDirty) loadQueue();
         patches.clear();
         fullRefresh = queueDirty = false;
@@ -137,7 +151,18 @@ function DownloadManager({ onNavigate, active = true }) {
     };
     const patchTask = (data, status) => {
       if (!data?.id) return;
-      patches.set(data.id, { ...patches.get(data.id), ...data, status });
+      const merged = { ...patches.get(data.id), ...data, status };
+      patches.set(data.id, merged);
+      if (status === 'downloading') {
+        liveProgressRef.current.set(data.id, {
+          progress: merged.progress,
+          receivedBytes: merged.receivedBytes,
+          totalBytes: merged.totalBytes,
+          ts: Date.now(),
+        });
+      } else {
+        liveProgressRef.current.delete(data.id);
+      }
       schedule();
     };
 
@@ -308,41 +333,81 @@ function DownloadManager({ onNavigate, active = true }) {
   };
 
   const pauseAll = async () => {
+    setTasks(prev => prev.map(task => (
+      ['pending', 'downloading'].includes(task.status) || isWaitingRetry(task)
+        ? { ...task, status: 'stopped', error: '' }
+        : task
+    )));
+    liveProgressRef.current.clear();
     try {
       const r = await window.electronAPI.pauseAll();
       if (!r?.success) throw new Error(r?.error || '暂停失败');
-      await Promise.all([refresh(), loadQueue()]);
+      loadQueue();
       showToast('已暂停全部下载');
-    } catch (e) { showToast(e.message || '暂停失败', 'error'); }
+    } catch (e) {
+      await refresh();
+      showToast(e.message || '暂停失败', 'error');
+    }
   };
 
   const resumeAll = async () => {
+    setTasks(prev => prev.map(task => (
+      task.status === 'stopped' || task.status === 'failed'
+        ? { ...task, status: 'pending', progress: 0, receivedBytes: 0, totalBytes: 0, error: '' }
+        : task
+    )));
     try {
       const r = await window.electronAPI.resumeAll();
       if (!r?.success) throw new Error(r?.error || '恢复失败');
-      await Promise.all([refresh(), loadQueue()]);
+      loadQueue();
       showToast('已开始全部下载');
-    } catch (e) { showToast(e.message || '恢复失败', 'error'); }
+    } catch (e) {
+      await refresh();
+      showToast(e.message || '恢复失败', 'error');
+    }
   };
 
-  const retryTasksList = async (ids, label = '失败项') => {
+  const retryTasksList = async (ids, label = '失败项', actionType = 'retry') => {
     if (!ids.length) return;
+    const idSet = new Set(ids);
+    setTasks(prev => prev.map(task => (
+      idSet.has(task.id)
+        ? { ...task, status: 'pending', progress: 0, receivedBytes: 0, totalBytes: 0, error: '' }
+        : task
+    )));
     try {
       const r = await window.electronAPI.retryTasks(ids);
-      if (!r?.success) throw new Error(r?.error || '重试失败');
-      await Promise.all([refresh(), loadQueue()]);
-      showToast(`已重新排队 ${ids.length} 个${label}`);
-    } catch (e) { showToast(e.message || '重试失败', 'error'); }
+      if (!r?.success) throw new Error(r?.error || (actionType === 'resume' ? '继续下载失败' : '重试失败'));
+      loadQueue();
+      showToast(actionType === 'resume' ? `已继续下载 ${ids.length} 个${label}` : `已重新排队 ${ids.length} 个${label}`);
+    } catch (e) {
+      await refresh();
+      showToast(e.message || (actionType === 'resume' ? '继续下载失败' : '重试失败'), 'error');
+    }
   };
 
   const stopGroupTasks = async (group) => {
     const activeTasks = group.tasks.filter(task => task.status === 'downloading' || task.status === 'pending' || isWaitingRetry(task));
     if (!activeTasks.length) return;
+    const ids = activeTasks.map(task => task.id);
+    const idSet = new Set(ids);
+    setTasks(prev => prev.map(task => (
+      idSet.has(task.id) ? { ...task, status: 'stopped', error: '' } : task
+    )));
+    for (const id of ids) liveProgressRef.current.delete(id);
     try {
-      await Promise.all(activeTasks.map(task => window.electronAPI.stopDownload(task.id)));
-      await Promise.all([refresh(), loadQueue()]);
+      if (ids.length > 1 && typeof window.electronAPI.stopTasks === 'function') {
+        const r = await window.electronAPI.stopTasks(ids);
+        if (r && !r.success) throw new Error(r.error || '暂停失败');
+      } else {
+        await Promise.all(ids.map(id => window.electronAPI.stopDownload(id)));
+      }
+      loadQueue();
       showToast(`已暂停《${group.title}》的下载`);
-    } catch (e) { showToast(e.message || '暂停失败', 'error'); }
+    } catch (e) {
+      await refresh();
+      showToast(e.message || '暂停失败', 'error');
+    }
   };
 
   const triggerManualMerge = async (group) => {
@@ -451,7 +516,7 @@ function DownloadManager({ onNavigate, active = true }) {
     });
   };
 
-  const allRetryableIds = useMemo(() => tasks.filter(needsManualRetry).map(item => item.id), [tasks]);
+  const allFailedIds = useMemo(() => tasks.filter(isFailedTask).map(item => item.id), [tasks]);
   const activeGroupCount = seriesGroups.filter(g => ['downloading', 'pending', 'merging'].includes(g.status)).length;
   const completedGroupCount = seriesGroups.filter(g => g.status === 'completed').length;
   const failedGroupCount = seriesGroups.filter(g => g.status === 'failed').length;
@@ -480,9 +545,9 @@ function DownloadManager({ onNavigate, active = true }) {
         <button className="btn btn-danger-solid" disabled={!hasRunning} onClick={pauseAll}>
           <Pause size={15} />{t("全部暂停")}
         </button>
-        {allRetryableIds.length > 0 && (
-          <button className="btn btn-outline" onClick={() => retryTasksList(allRetryableIds)}>
-            <RefreshCw size={15} />{t("重试全部失败 (")}{allRetryableIds.length})
+        {allFailedIds.length > 0 && (
+          <button className="btn btn-outline" onClick={() => retryTasksList(allFailedIds, '失败项', 'retry')}>
+            <RefreshCw size={15} />{t("重试全部失败 (")}{allFailedIds.length})
           </button>
         )}
         <button
@@ -533,7 +598,8 @@ function DownloadManager({ onNavigate, active = true }) {
           {seriesGroups.map((group) => {
             const expanded = expandedGroups.has(group.seriesId);
             const merge = group.latestMerge;
-            const retryableIds = group.tasks.filter(needsManualRetry).map(item => item.id);
+            const pausedIds = group.tasks.filter(isPausedTask).map(item => item.id);
+            const failedIds = group.tasks.filter(isFailedTask).map(item => item.id);
             const hasActive = group.downloading > 0 || group.pending > 0 || group.waitingRetry > 0;
             const canManualMerge = group.total > 0 && group.completed === group.total && (!merge || merge.status === 'failed' || merge.status === 'stopped');
             const currentDownloading = group.tasks.find(item => item.status === 'downloading');
@@ -560,6 +626,7 @@ function DownloadManager({ onNavigate, active = true }) {
                         <span>
                           · {t("正在下载第 ")}{currentDownloading.hongguoInfo?.vid_index || '?'}{t(" 集")}
                           {currentDownloading.totalBytes > 0 ? ` (${fmtBytes(currentDownloading.receivedBytes)} / ${fmtBytes(currentDownloading.totalBytes)})` : ''}
+                          {group.downloading > 1 ? ` · ${t("共 ")}${group.downloading}${t(" 集并发中")}` : ''}
                         </span>
                       )}
                       {merge?.status === 'completed' && (
@@ -591,11 +658,16 @@ function DownloadManager({ onNavigate, active = true }) {
                   <div className="dm-group-actions">
                     {hasActive && (
                       <button className="btn btn-outline btn-sm" onClick={() => stopGroupTasks(group)} title={t("暂停本剧下载")}>
-                        <Square size={14} />{t("暂停")}
+                        <Pause size={14} />{t("暂停")}
                       </button>
                     )}
-                    {retryableIds.length > 0 && (
-                      <button className="btn btn-outline btn-sm" onClick={() => retryTasksList(retryableIds, `《${group.title}》分集`)} title={t("重试失败或已暂停分集")}>
+                    {pausedIds.length > 0 && (
+                      <button className="btn btn-primary btn-sm" onClick={() => retryTasksList(pausedIds, `《${group.title}》分集`, 'resume')} title={t("继续下载已暂停分集")}>
+                        <Play size={14} />{t("继续")}
+                      </button>
+                    )}
+                    {failedIds.length > 0 && (
+                      <button className="btn btn-outline btn-sm" onClick={() => retryTasksList(failedIds, `《${group.title}》分集`, 'retry')} title={t("重试失败分集")}>
                         <RefreshCw size={14} />{t("重试")}
                       </button>
                     )}
@@ -671,18 +743,26 @@ function DownloadManager({ onNavigate, active = true }) {
                           </div>
                           <div className="dm-episode-actions">
                             {canStop && (
-                              <button className="icon-btn" title={t("停止")} onClick={async () => {
+                              <button className="icon-btn" title={t("暂停")} onClick={async () => {
+                                setTasks(prev => prev.map(item => item.id === task.id ? { ...item, status: 'stopped', error: '' } : item));
+                                liveProgressRef.current.delete(task.id);
                                 await window.electronAPI.stopDownload(task.id);
-                                await refresh();
+                                loadQueue();
                               }}>
-                                <Square size={14} />
+                                <Pause size={14} />
                               </button>
                             )}
                             {canRetry && (
-                              <button className="icon-btn" title={t("重试")} onClick={async () => {
-                                await window.electronAPI.retryTask(task.id);
-                              }}>
-                                <RefreshCw size={14} />
+                              <button
+                                className="icon-btn"
+                                title={t(task.status === 'stopped' ? '继续' : '重试')}
+                                onClick={async () => {
+                                  setTasks(prev => prev.map(item => item.id === task.id ? { ...item, status: 'pending', progress: 0, receivedBytes: 0, totalBytes: 0, error: '' } : item));
+                                  await window.electronAPI.retryTask(task.id);
+                                  loadQueue();
+                                }}
+                              >
+                                {task.status === 'stopped' ? <Play size={14} /> : <RefreshCw size={14} />}
                               </button>
                             )}
                           </div>

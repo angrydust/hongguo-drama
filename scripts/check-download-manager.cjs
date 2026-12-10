@@ -192,6 +192,33 @@ const runningMerge = () => ({ id: 'm', seriesId: 'A', status: 'running', total: 
     ui.unmount();
   });
 
+  await test('pausing switches button to resume instead of retry, and live progress survives queue-changed events', async () => {
+    const retried = [];
+    const stopped = [];
+    const ui = mount({
+      getDownloadTasks: async () => [task(1, 'downloading', 'A', '示例剧 A'), task(2, 'pending', 'A', '示例剧 A')],
+      stopTasks: async ids => { stopped.push(...ids); return { success: true, count: ids.length }; },
+      retryTasks: async ids => { retried.push(...ids); return { success: true, count: ids.length }; },
+    });
+    await ui.flush();
+    const pauseBtn = ui.find(n => n.type === 'button' && n.props.title === '暂停本剧下载');
+    assert.ok(pauseBtn, 'active group should show Pause button');
+    ui.emit('onDownloadProgress', { id: 'tA-1', progress: 60, receivedBytes: 600, totalBytes: 1000 });
+    ui.emit('onDownloadQueueChanged', {});
+    ui.advance(250); await ui.flush();
+    assert.ok(ui.text().includes('30%'), 'live progress must not be dropped by concurrent queue-changed refresh');
+
+    await pauseBtn.props.onClick(); await ui.flush();
+    assert.deepEqual(stopped, ['tA-1', 'tA-2']);
+    assert.ok(ui.button('继续'), 'paused group must show Resume (继续) button');
+    assert.ok(!ui.button('重试'), 'paused group must not show Retry (重试) button');
+
+    await ui.button('继续').props.onClick(); await ui.flush();
+    assert.deepEqual(retried, ['tA-1', 'tA-2']);
+    assert.ok(ui.find(n => n.type === 'button' && n.props.title === '暂停本剧下载'), 'resuming must optimistically restore Pause button');
+    ui.unmount();
+  });
+
   console.log(`${passed}/${passed + failures} download manager checks passed`);
   process.exitCode = failures ? 1 : 0;
 })();
