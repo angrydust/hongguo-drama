@@ -40,17 +40,19 @@ const call = (...args) => handlers['download-following-episodes']({}, ...args);
     const { mount } = require('./check-player-resume.cjs');
     let calls = 0, finish, request;
     const ui = mount({ episodeCount: 4, props: { target: { seriesId: 'A', vidIndex: 2, ts: 1 } }, apiOverrides: {
-      downloadFollowingEpisodes: (...args) => { calls++; request = args; return new Promise(resolve => { finish = resolve; }); },
+      hongguoDownloadBatch: payload => { calls++; request = payload; return new Promise(resolve => { finish = resolve; }); },
     } });
     await ui.flush(); ui.metadata();
-    const button = ui.button('从本集下载至末集');
+    const button = ui.button('下载并合并导出全集');
     assert.equal(button.props.disabled, false);
     const first = button.props.onClick();
     await button.props.onClick();
     assert.equal(calls, 1);
-    assert.equal(request[0], 'A'); assert.equal(request[1], 2);
-    finish({ success: true, count: 2 }); await first; await ui.flush();
-    assert(ui.text().includes('已将 2 集加入下载队列'));
+    assert.equal(request.seriesId, 'A');
+    assert.equal(request.autoMerge, true);
+    assert.equal(request.episodes.length, 4);
+    finish({ success: true, count: 4 }); await first; await ui.flush();
+    assert(ui.text().includes('自动合并导出'));
     ui.unmount();
     console.log('PASS following-download IPC: inclusive range, lock/queue/file checks, duplicate submit, failure recovery');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }

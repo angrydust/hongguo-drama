@@ -1944,6 +1944,42 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     finally { followingDownloadRef.current = false; setFollowingDownload(false); }
   };
 
+  const downloadAndMergeAll = async () => {
+    if (qualityLoading || downloadingMissingRef.current || !activeSeriesId) return;
+    const playableEps = episodes.filter((e) => !e.locked);
+    if (!playableEps.length) {
+      showToast('暂无可下载的公开分集');
+      return;
+    }
+    downloadingMissingRef.current = true;
+    setMerging(true);
+    try {
+      const res = await window.electronAPI.hongguoDownloadBatch({
+        seriesId: activeSeriesId,
+        seriesTitle: detail?.series_title || '',
+        episodes: playableEps.map((e) => ({
+          vid: e.vid,
+          vid_index: e.vid_index,
+          title: e.title || `第${e.vid_index}集`,
+          duration: e.duration || 0,
+        })),
+        quality: downloadQuality,
+        autoMerge: true,
+      });
+      if (!mountedRef.current) return;
+      if (res?.success) {
+        showToast(`已提交《${detail?.series_title || '当前短剧'}》全集（${playableEps.length} 集）下载，完成后将自动合并导出并删除分集`);
+      } else {
+        showToast(res?.error || '提交下载失败');
+      }
+    } catch (error) {
+      if (mountedRef.current) showToast(error.message || '提交下载失败');
+    } finally {
+      downloadingMissingRef.current = false;
+      if (mountedRef.current) setMerging(false);
+    }
+  };
+
   const downloadMissing = async (nextCount = null) => {
     if (qualityLoading || downloadingMissingRef.current || (nextCount !== null && !current)) return;
     const targetSeriesId = activeSeriesId;
@@ -2575,30 +2611,14 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
               <option value="1080p">1080P</option>
               <option value="720p">720P</option>
             </select>
-          <button className="btn btn-outline" onClick={() => downloadMissing()} disabled={qualityLoading}>
-            <Download size={15} />{t("下载未完成集")}</button>
           <button
             className="btn btn-primary"
-            onClick={openMergeDialog}
-            disabled={merging || playableCount === 0}
-            title={t("把已下载的分集合并成单个 mp4，方便一次性看完")}
+            onClick={downloadAndMergeAll}
+            disabled={qualityLoading || merging || !episodes.some((e) => !e.locked)}
+            title={t("按所选清晰度下载整部剧，全部完成后自动合并为单个 MP4 并删除分集")}
           >
             <Layers size={15} />
-            {t(merging ? '提交中...' : '合并导出全集')}
-          </button>
-          <button className="btn btn-outline" onClick={() => downloadEpisode(current.vid_index)}
-            disabled={qualityLoading || !current || current.locked || current.status === 'completed'}>
-            <Download size={15} />{t("下载本集")}</button>
-          {[5, 10].map(count => (
-            <button key={count} className="btn btn-outline" onClick={() => downloadMissing(count)}
-              disabled={qualityLoading || !current || !episodes.some(ep => ep.vid_index > current.vid_index)}
-              title={t(`从当前集的下一集开始，最多下载 ${count} 集；跳过已完成和锁定集数`)}>
-              <Download size={15} />{t("下载后")}{t(count)}{t("集")}</button>
-          ))}
-          <button className="btn btn-outline" onClick={downloadFollowing}
-            disabled={qualityLoading || !current || followingDownload}
-            title={t("包含当前集，下载至末集；跳过已完成、已排队和锁定集数")}>
-            <Download size={15} />{t(followingDownload ? '提交中…' : '从本集下载至末集')}
+            {t(merging ? '提交中...' : '下载并合并导出全集')}
           </button>
         </div>
       </div>
