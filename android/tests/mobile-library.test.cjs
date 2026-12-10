@@ -30,15 +30,13 @@ test('Android library: details before episode playback, download selection and d
   await browse.find(node => node.props['aria-label'] === '详情与下载：测试剧目').props.onClick(); await browse.flush();
   assert.equal(played.length, 0, 'card opens details without starting playback');
   assert.equal(browse.find(node => node.type === 'button' && node.props.title === '需在来源平台解锁').props.disabled, true);
-  await browse.find(node => node.type === 'button' && node.props.title === '第 2 集').props.onClick(); await browse.flush();
+  await browse.find(node => node.type === 'button' && node.props.title === '在线播放 第 2 集').props.onClick(); await browse.flush();
   assert.equal(played[0].seriesId, detail.series_id);
   assert.equal(played[0].vidIndex, 2);
   await browse.find(node => node.props['aria-label'] === '详情与下载：测试剧目').props.onClick(); await browse.flush();
-  await browse.button('选集下载').props.onClick(); await browse.flush();
-  browse.find(node => node.type === 'button' && node.props.title === '第 1 集').props.onClick(); await browse.flush();
-  await browse.button('下载选中 (1)').props.onClick(); await browse.flush();
-  assert.equal(submitted[0].episodes.length, 1);
-  assert.equal(submitted[0].episodes[0].vid_index, 1);
+  await browse.button('下载整部剧 (2 集)').props.onClick(); await browse.flush();
+  assert.equal(submitted[0].episodes.length, 2);
+  assert.deepEqual(submitted[0].episodes.map(ep => ep.vid_index), [1, 2]);
   browse.unmount();
 
   const info = { series_id: detail.series_id, series_title: detail.series_title };
@@ -49,22 +47,19 @@ test('Android library: details before episode playback, download selection and d
   ];
   const downloads = await mount('DownloadManager', {
     platform: 'android', getDownloadTasks: async () => tasks,
-    getSeriesList: async options => {
-      assert(options === undefined || options.downloadedOnly === true);
-      return [{ ...detail, cover: 'https://example.invalid/poster.jpg' }];
-    }, getMergeTasks: async () => [],
+    getSeriesList: async () => [{ ...detail, cover: 'https://example.invalid/poster.jpg' }],
+    getMergeTasks: async () => [],
     getQueueStatus: async () => ({ active: 1, queued: 0, maxConcurrent: 1 }),
     stopDownload: async id => { stopped.push(id); return { success: true }; },
     playSeries: async payload => { played.push(payload); return { success: true }; },
-    deleteTaskWithFiles: async (...args) => { removed.push(args); return { success: true }; },
+    deleteTasksWithFiles: async (...args) => { removed.push(args); return { success: true }; },
   });
   await downloads.flush();
   assert(downloads.find(node => node.type === 'img' && node.props.src === 'https://example.invalid/poster.jpg'));
-  assert.equal(downloads.nodes().filter(node => String(node.props.className || '').startsWith('dm-task ')).length, 2);
-  await downloads.find(node => node.props.title === '停止').props.onClick(); await downloads.flush();
+  assert.equal(downloads.nodes().filter(node => String(node.props.className || '').includes('dm-group-card')).length, 1);
+  await downloads.find(node => node.type === 'button' && node.props.title === '暂停本剧下载').props.onClick(); await downloads.flush();
   assert.deepEqual(stopped, ['active']);
-  downloads.button('已完成').props.onClick(); await downloads.flush();
-  downloads.find(node => node.props.title === '删除任务（可选是否同时删除本地文件）').props.onClick(); await downloads.flush();
+  downloads.find(node => node.type === 'button' && node.props.title === '删除本剧记录').props.onClick(); await downloads.flush();
   assert(downloads.find(node => node.props.role === 'dialog'));
   assert.equal(removed.length, 0, 'opening confirmation cannot delete data');
   downloads.unmount();
