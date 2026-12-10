@@ -61,7 +61,6 @@ function DownloadManager({ onNavigate, active = true }) {
   const [loadError, setLoadError] = useState('');
   const [mergingId, setMergingId] = useState('');
   const [playMode, setPlayMode] = useState('browser'); // 'browser' | 'builtin'
-  const [builtinPlayer, setBuiltinPlayer] = useState(null); // { title, url }
   const [nowTick, setNowTick] = useState(() => Date.now());
   const toastTimerRef = useRef(null);
   const activeRef = useRef(active);
@@ -219,10 +218,7 @@ function DownloadManager({ onNavigate, active = true }) {
     };
   }, [active, refresh, loadQueue, loadMergeTasks, showToast]);
 
-  useDialogKeyboard(active && (!!confirmAsk || !!builtinPlayer), () => {
-    if (builtinPlayer) setBuiltinPlayer(null);
-    else setConfirmAsk(null);
-  }, builtinPlayer ? '.dm-builtin-player-dialog' : '.player-confirm');
+  useDialogKeyboard(active && !!confirmAsk, () => setConfirmAsk(null), '.player-confirm');
 
   // 按剧集分组聚合下载任务与合并任务
   const seriesGroups = useMemo(() => {
@@ -480,28 +476,26 @@ function DownloadManager({ onNavigate, active = true }) {
   };
 
   const playGroup = async (group, mode = playMode) => {
-    const target = resolveGroupPlayableFile(group);
-    if (!target) {
-      showToast('暂无可播放的本地视频文件', 'error');
-      return;
-    }
     try {
       if (mode === 'browser') {
+        const target = resolveGroupPlayableFile(group);
+        if (!target) {
+          showToast('暂无可播放的本地视频文件', 'error');
+          return;
+        }
         const res = await window.electronAPI.playDownloadedInBrowser({
           filePath: target.filePath,
           title: group.title,
         });
         if (!res?.success) throw new Error(res?.error || '打开系统默认播放器失败');
         showToast(`已用系统默认播放器打开《${group.title}》`);
-      } else if (target.isMerged) {
-        const res = await window.electronAPI.getLocalVideoStreamUrl({
-          filePath: target.filePath,
-          title: group.title,
-        });
-        if (!res?.success || !res.url) throw new Error(res?.error || '打开内置播放器失败');
-        setBuiltinPlayer({ title: group.title, url: res.url });
       } else {
-        const res = await window.electronAPI.playSeries({ seriesId: group.seriesId, resume: true });
+        const payload = { seriesId: group.seriesId, resume: true };
+        let res = await window.electronAPI.playSeries(payload);
+        if (!res?.success && res?.code === 'SERIES_NOT_FOUND' && window.electronAPI.searchResolve) {
+          const resolved = await window.electronAPI.searchResolve(group.seriesId);
+          if (resolved?.success) res = await window.electronAPI.playSeries(payload);
+        }
         if (!res?.success) throw new Error(res?.error || '打开内置播放器失败');
       }
     } catch (e) {
@@ -868,22 +862,6 @@ function DownloadManager({ onNavigate, active = true }) {
       {toast && (
         <div className={`dm-toast dm-toast-${toast.type}`} role={toast.type === 'error' ? 'alert' : 'status'} onClick={() => setToast(null)}>
           {t(toast.text)}
-        </div>
-      )}
-
-      {builtinPlayer && (
-        <div className="player-confirm-mask" onClick={() => setBuiltinPlayer(null)}>
-          <div className="dm-builtin-player-dialog" role="dialog" aria-modal="true" aria-label={builtinPlayer.title} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
-            <div className="dm-builtin-player-head">
-              <strong>《{builtinPlayer.title}》</strong>
-              <button className="icon-btn" title={t("关闭")} onClick={() => setBuiltinPlayer(null)}>
-                <X size={16} />
-              </button>
-            </div>
-            <div className="dm-builtin-player-body">
-              <video controls autoPlay playsInline src={builtinPlayer.url} />
-            </div>
-          </div>
         </div>
       )}
 

@@ -156,38 +156,39 @@ const runningMerge = () => ({ id: 'm', seriesId: 'A', status: 'running', total: 
     uiMerging.unmount();
   });
 
-  await test('playback defaults to system browser and supports switching to built-in player', async () => {
-    const browserCalls = [], streamCalls = [];
+  await test('playback defaults to system player and switches to library built-in player via playSeries', async () => {
+    const browserCalls = [], seriesCalls = [];
     const merged = { id: 'm-1', seriesId: 'A', seriesTitle: '示例剧 A', status: 'completed', output: '/tmp/A.mp4', outputName: 'A.mp4', total: 2, startTime: 10 };
     const ui = mount({
       getSettings: async () => ({ downloaded_play_mode: 'browser' }),
       getMergeTasks: async () => [merged],
       playDownloadedInBrowser: async payload => { browserCalls.push(payload); return { success: true }; },
-      getLocalVideoStreamUrl: async filePath => { streamCalls.push(filePath); return { success: true, url: 'http://127.0.0.1:9999/media/test.mp4' }; },
+      playSeries: async payload => { seriesCalls.push(payload); return { success: true }; },
     });
     await ui.flush();
     await ui.button('播放').props.onClick(); await ui.flush();
     assert.equal(browserCalls.length, 1);
     assert.equal(browserCalls[0].filePath, '/tmp/A.mp4');
     await ui.button('内置播放').props.onClick(); await ui.flush();
-    assert.equal(streamCalls.length, 1);
-    assert.equal(streamCalls[0].filePath, '/tmp/A.mp4');
-    assert.ok(ui.find(n => n.type === 'video' && n.props.src === 'http://127.0.0.1:9999/media/test.mp4'));
+    assert.equal(seriesCalls.length, 1);
+    assert.equal(seriesCalls[0].seriesId, 'A');
+    assert.equal(seriesCalls[0].resume, true);
     ui.unmount();
   });
 
-  await test('builtin play mode preference uses built-in player for primary Play button', async () => {
-    const streamCalls = [];
+  await test('builtin play mode preference opens library player for primary Play button', async () => {
+    const seriesCalls = [];
     const merged = { id: 'm-1', seriesId: 'A', seriesTitle: '示例剧 A', status: 'completed', output: '/tmp/A.mp4', outputName: 'A.mp4', total: 2, startTime: 10 };
     const ui = mount({
       getSettings: async () => ({ downloaded_play_mode: 'builtin' }),
       getMergeTasks: async () => [merged],
-      getLocalVideoStreamUrl: async filePath => { streamCalls.push(filePath); return { success: true, url: 'http://127.0.0.1:9999/media/builtin.mp4' }; },
+      playSeries: async payload => { seriesCalls.push(payload); return { success: true }; },
     });
     await ui.flush();
     await ui.button('播放').props.onClick(); await ui.flush();
-    assert.equal(streamCalls.length, 1);
-    assert.equal(streamCalls[0].filePath, '/tmp/A.mp4');
+    assert.equal(seriesCalls.length, 1);
+    assert.equal(seriesCalls[0].seriesId, 'A');
+    assert.equal(seriesCalls[0].resume, true);
     assert.ok(ui.button('系统播放'), 'secondary button must offer system player playback');
     ui.unmount();
   });
