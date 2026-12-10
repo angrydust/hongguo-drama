@@ -489,12 +489,16 @@ function Browse({ onNavigate, active = true }) {
     } catch (error) { setRangeError(error.message); }
   };
 
-  const downloadSelected = async () => {
-    if (!detail || selectedIdx.size === 0) return;
+  const downloadAllEpisodes = async () => {
+    if (!detail) return;
+    const eps = detail.episodes.filter((e) => !e.locked);
+    if (!eps.length) {
+      showToast('该剧暂无可下载的公开分集', 'error');
+      return;
+    }
     const request = detailRequest.current;
     setSubmitting(true);
     try {
-      const eps = detail.episodes.filter((e) => !e.locked && selectedIdx.has(e.vid_index));
       const res = await window.electronAPI.hongguoDownloadBatch({
         seriesId: detail.series_id,
         seriesTitle: detail.series_title,
@@ -503,9 +507,7 @@ function Browse({ onNavigate, active = true }) {
         autoMerge: true,
       });
       if (res && res.success) {
-        showToast(`已加入下载队列：${res.count} 集`);
-        // A stale success must not close a newer drawer or force navigation after the
-        // user closed the detail, opened another series, or left the page.
+        showToast(`《${detail.series_title}》整部剧（${eps.length} 集）已加入下载队列，完成后自动合并并删除分集`);
         if (request === detailRequest.current) {
           setDetail(null);
           if (onNavigate) onNavigate('manager');
@@ -764,8 +766,7 @@ function Browse({ onNavigate, active = true }) {
                         <div className="browse-drawer-sub">{t("网页源提供前 ")}{t(detail.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</div>
                       )}
                       {detail.episodes.some((ep) => ep.locked) && <div className="browse-drawer-sub">{t("标记“锁定”的集数需在来源平台解锁，本应用不提供解锁。")}</div>}
-                      {(!mobile || selectingDownloads) && <>
-                      <div className="browse-drawer-sub">{t("选中 ")}{t(selectedIdx.size)}{t(" 集待下载")}</div>
+                      <div className="browse-drawer-sub">{t("点击下方任意集数即可在线观看；下载会下载整部剧，完成后自动合并为单个文件并删除分集。")}</div>
                       <div className="browse-range-row" style={{ marginBottom: 8 }}>
                         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
                           <span>{t("下载画质")}</span>
@@ -782,64 +783,40 @@ function Browse({ onNavigate, active = true }) {
                           </select>
                         </label>
                       </div>
-                      <div className="browse-range-row">
-                        <input
-                          type="text"
-                          className="input-field"
-                          aria-label={t("选择集数范围")}
-                          placeholder={t("区间，如 1-50 或 1,3,5")}
-                          value={rangeInput}
-                          onChange={(e) => { setRangeInput(e.target.value); setRangeError(''); }}
-                          onKeyDown={(e) => isSubmitKey(e) && applyRange(rangeInput)}
-                        />
-                        <button className="btn btn-outline btn-sm" onClick={() => applyRange(rangeInput)}>{t("应用")}</button>
-                      </div>
-                      {rangeError && <p className="alert alert-error" role="alert">{t(rangeError)}</p>}
-                      <div className="preset-row mt8">
-                        <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(10, detail.total)}`)}>{t("前10集")}</button>
-                        <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(30, detail.total)}`)}>{t("前30集")}</button>
-                        <button className="btn-chip" onClick={() => applyRange(`${Math.max(1, detail.total - 29)}-${detail.total}`)}>{t("后30集")}</button>
-                        <button className="btn-chip" onClick={() => setSelectedIdx(new Set(detail.episodes.filter((e) => !e.locked).map((e) => e.vid_index)))}>{t("全选")}</button>
-                        <button className="btn-chip" onClick={() => setSelectedIdx(new Set())}>{t("清空")}</button>
-                      </div>
-                      </>}
                     </div>
                   </div>
 
                   {mobile && detail.description && <details className="mobile-drama-description"><summary>{t("剧情简介")}</summary><p>{detail.description}</p></details>}
-                  {mobile && <p className="browse-drawer-sub">{t(selectingDownloads ? '点选需要下载的集数' : '点选集数直接播放，已下载视频优先从本机播放')}</p>}
 
                   <div className="browse-eps">
                     {detail.episodes.map((ep) => (
                       <button
                         disabled={ep.locked === true}
-                        aria-pressed={(!mobile || selectingDownloads) && selectedIdx.has(ep.vid_index)}
                         key={ep.vid_index}
-                        className={`ep-chip ep-${ep.status} ${(!mobile || selectingDownloads) && selectedIdx.has(ep.vid_index) ? 'ep-picked' : ''}`}
-                        onClick={() => mobile && !selectingDownloads ? playNow(ep.vid_index) : toggleIdx(ep.vid_index)}
-                        title={(ep.locked ? t('需在来源平台解锁') : ep.title || t(`第 ${ep.vid_index} 集`))}
+                        className={`ep-chip ep-${ep.status}`}
+                        onClick={() => playNow(ep.vid_index)}
+                        title={(ep.locked ? t('需在来源平台解锁') : `${t('在线播放')} ${ep.title || t(`第 ${ep.vid_index} 集`)}`)}
                       >
                         <span className="ep-num">{t(ep.vid_index)}</span>{ep.locked && <span className="ep-lock-label">{t("锁定")}</span>}
                         {ep.status === 'completed' && <Check size={11} className="ep-badge" />}
-                        {(!mobile || selectingDownloads) && selectedIdx.has(ep.vid_index) && <span className="ep-pick-dot" />}
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div className="browse-drawer-foot">
-                  <button className={`btn ${mobile && !selectingDownloads ? 'btn-primary' : 'btn-outline'}`} disabled={!detail.episodes.some((ep) => !ep.locked)} onClick={mobile && selectingDownloads ? () => setSelectingDownloads(false) : playNow}>
+                  <button className="btn btn-outline" disabled={!detail.episodes.some((ep) => !ep.locked)} onClick={() => playNow()}>
                     <Play size={15} />
-                    {t(mobile && selectingDownloads ? '返回播放' : '立即播放')}
+                    {t("立即播放")}
                   </button>
                   <div className="browse-foot-right">
                     <button
-                      className={`btn ${mobile && !selectingDownloads ? 'btn-outline' : 'btn-primary'}`}
-                      disabled={submitting || (!mobile || selectingDownloads) && selectedIdx.size === 0}
-                      onClick={mobile && !selectingDownloads ? () => { setSelectedIdx(new Set()); setSelectingDownloads(true); } : downloadSelected}
+                      className="btn btn-primary"
+                      disabled={submitting || !detail.episodes.some((ep) => !ep.locked)}
+                      onClick={downloadAllEpisodes}
                     >
                       <Download size={15} />
-                      {t(mobile && !selectingDownloads ? '选集下载' : `下载选中 (${selectedIdx.size})`)}
+                      {t(submitting ? '正在提交…' : `下载整部剧 (${detail.episodes.filter((ep) => !ep.locked).length} 集)`)}
                     </button>
                   </div>
                 </div>

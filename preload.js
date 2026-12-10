@@ -277,6 +277,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   retryTasks: (taskIds) => ipcRenderer.invoke('retry-tasks', taskIds),
   openFolder: (taskId) => ipcRenderer.invoke('open-folder', taskId),
   showInFolder: (filePath) => ipcRenderer.invoke('show-in-folder', filePath),
+  playDownloadedInBrowser: (payload) => ipcRenderer.invoke('play-downloaded-in-browser', payload),
+  getLocalVideoStreamUrl: (payload) => ipcRenderer.invoke('get-local-video-stream-url', payload),
   openEpisodeExternal: (seriesId, vidIndex) => ipcRenderer.invoke('open-episode-external', seriesId, vidIndex),
 
   // 一键启动 / 一键暂停 / 队列状态

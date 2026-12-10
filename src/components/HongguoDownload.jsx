@@ -245,14 +245,17 @@ function HongguoDownload({ onNavigate, active = true }) {
     } catch (error) { setErrorMsg(error.message); }
   };
 
-  const handlePlay = async () => {
-    if (!seriesData || !firstPlayable || playPending.current) return;
+  const handlePlay = async (vidIndex) => {
+    const targetEp = typeof vidIndex === 'number'
+      ? seriesData?.episodes.find((ep) => !ep.locked && ep.vid_index === vidIndex)
+      : firstPlayable;
+    if (!seriesData || !targetEp || playPending.current) return;
     const request = resolveRequest.current;
     playPending.current = true;
     setOpeningPlayer(true);
     setErrorMsg('');
     try {
-      const res = await window.electronAPI.playSeries({ seriesId: seriesData.series_id, vidIndex: firstPlayable.vid_index });
+      const res = await window.electronAPI.playSeries({ seriesId: seriesData.series_id, vidIndex: targetEp.vid_index });
       if (!res?.success && request === resolveRequest.current) setErrorMsg(res?.error || '打开播放器失败，请重试');
     } catch (error) {
       if (request === resolveRequest.current) setErrorMsg('打开播放器失败: ' + error.message);
@@ -262,10 +265,12 @@ function HongguoDownload({ onNavigate, active = true }) {
     }
   };
 
-  // 提交批量下载
+  // 提交整部剧下载（下载完自动合并为单个文件并删除分集）
   const handleBatchDownload = async () => {
-    if (!seriesData || selectedVids.size === 0) {
-      setErrorMsg('请至少勾选一集欲下载的短剧');
+    if (!seriesData) return;
+    const allPlayableEps = seriesData.episodes.filter((ep) => !ep.locked);
+    if (allPlayableEps.length === 0) {
+      setErrorMsg('该剧暂无可下载的公开分集');
       return;
     }
     const kinds = isHongguoSource ? { ...exportKinds } : { danmaku: false, comments: false, reviews: false };
@@ -278,11 +283,10 @@ function HongguoDownload({ onNavigate, active = true }) {
     setErrorMsg('');
     setSuccessMsg('');
     try {
-      const selectedEps = seriesData.episodes.filter((ep) => !ep.locked && selectedVids.has(ep.vid));
       const res = await window.electronAPI.hongguoDownloadBatch({
         seriesId: seriesData.series_id,
         seriesTitle: seriesData.series_title,
-        episodes: selectedEps,
+        episodes: allPlayableEps,
         quality: downloadQuality,
         autoMerge: true,
         export: kinds,
@@ -291,14 +295,13 @@ function HongguoDownload({ onNavigate, active = true }) {
       const isCurrent = () => textExportRequest.current === request && seriesIdRef.current === request.seriesId;
       if (res.success) {
         if (isHongguoSource) {
-          // 偏好保存失败不改变已提交的视频任务或后台导出结果。
           Promise.resolve().then(() => window.electronAPI.saveSettings({ export_text: kinds })).then(saved => {
             if (!saved?.success) throw new Error(saved?.error || '请稍后重试');
           }).catch(error => {
             if (isCurrent()) setExportSettingsNote(`导出选项未保存：${error.message || '请稍后重试'}；本次视频已提交，文字导出不受影响。`);
           });
         }
-        if (isCurrent()) setSuccessMsg(`已成功将 ${res.count} 集提交至下载队列！点击下方按钮跳转至“下载管理”查看实时进度。`);
+        if (isCurrent()) setSuccessMsg(`已将《${seriesData.series_title}》整部剧（${allPlayableEps.length} 集）提交至下载队列，全部完成后自动合并为单个文件并删除分集！`);
       } else if (isCurrent()) {
         textExportRequest.current = null;
         setExportNote('');
@@ -428,7 +431,6 @@ function HongguoDownload({ onNavigate, active = true }) {
                 <div className="series-tags">
                   <span className="badge">{mediaSourceLabel(seriesData.series_id, mediaSources)}</span>
                   <span className="badge">{t("共 ")}{t(seriesData.total)}{t(" 集")}</span>
-                  <span className="badge badge-secondary">{t("已选 ")}{t(selectedVids.size)}{t(" 集")}</span>
                 </div>
                 <div className="series-description">
                   <h4>{t("剧情简介")}</h4>
@@ -446,7 +448,7 @@ function HongguoDownload({ onNavigate, active = true }) {
 
             <div className="batch-action-bar">
               <div className="batch-action-row">
-                <button className="btn btn-outline" onClick={handlePlay}
+                <button className="btn btn-outline" onClick={() => handlePlay()}
                   disabled={openingPlayer || !firstPlayable}
                   title={t(firstPlayable ? '在我的剧库播放，未下载的分集会在线播放' : '当前剧集没有可播放的分集')}>
                   {openingPlayer ? <RefreshCw size={16} className="spin" /> : <Play size={16} />}
@@ -465,10 +467,10 @@ function HongguoDownload({ onNavigate, active = true }) {
                 <button
                   className="btn btn-primary"
                   onClick={handleBatchDownload}
-                  disabled={qualityLoading || submitting || selectedVids.size === 0}
+                  disabled={qualityLoading || submitting || !firstPlayable}
                 >
                   <Download size={16} />
-                  <span>{t("下载选中集数 (")}{t(selectedVids.size)}/{t(seriesData.total)})</span>
+                  <span>{t(submitting ? '正在提交…' : `下载整部剧 (${seriesData.episodes.filter((ep) => !ep.locked).length} 集)`)}</span>
                 </button>
                 {onNavigate && (
                   <button className="btn btn-outline" onClick={() => onNavigate('manager')}>
@@ -495,65 +497,34 @@ function HongguoDownload({ onNavigate, active = true }) {
             </div>
           </div>
 
-          <p className="settings-hint batch-quality-hint" id="batch-quality-hint">{t("新建下载任务生效；红果片源所选清晰度不可用或下载失败时，自动尝试更低清晰度，并在下载管理中提示。已有文件不自动删除或覆盖。")}</p>
+          <p className="settings-hint batch-quality-hint" id="batch-quality-hint">{t("点击下方任意集数即可在线播放；点击「下载整部剧」将按所选画质下载全部公开分集，完成后自动合并为单个文件并删除分集。")}</p>
 
           {seriesData.web_accessible_episodes != null && seriesData.web_accessible_episodes < seriesData.total && (
             <p className="settings-hint">{t("网页源提供前 ")}{t(seriesData.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</p>
           )}
 
-          {seriesData.episodes.some((ep) => ep.locked) && <p className="settings-hint">{t("锁定集需在来源平台解锁，本应用不提供解锁；全选和范围选择会自动跳过。")}</p>}
+          {seriesData.episodes.some((ep) => ep.locked) && <p className="settings-hint">{t("锁定集需在来源平台解锁，本应用不提供解锁；整剧下载会自动跳过锁定集。")}</p>}
 
-          {/* 筛选与操作栏 */}
-          <div className="controls-row">
-            <div className="select-buttons">
-              <button className="btn-chip" onClick={handleSelectAll}>{t("全选")}</button>
-              <button className="btn-chip" onClick={handleInvertSelect}>{t("反选")}</button>
-              <button className="btn-chip" onClick={handleDeselectAll}>{t("取消全选")}</button>
-              <span className="divider"></span>
-              <button className="btn-chip" onClick={() => handleQuickSelect('first10')}>{t("前 10 集")}</button>
-              <button className="btn-chip" onClick={() => handleQuickSelect('first30')}>{t("前 30 集")}</button>
-              <button className="btn-chip" onClick={() => handleQuickSelect('last30')}>{t("后 30 集")}</button>
-            </div>
-
-            <div className="range-filter">
-              <span className="range-label">{t("范围筛选:")}</span>
-              <input
-                type="text"
-                className="range-input"
-                aria-label={t("选择集数范围")}
-                placeholder={t("如 1-30 或 1,5,10")}
-                value={rangeInput}
-                onChange={(e) => setRangeInput(e.target.value)}
-                onKeyDown={(e) => isSubmitKey(e) && handleApplyRange()}
-              />
-              <button className="btn-chip btn-chip-primary" onClick={handleApplyRange}>{t("应用")}</button>
-            </div>
-          </div>
-
-          {/* 剧集网格列表 */}
+          {/* 剧集网格列表（点选任意集数在线播放） */}
           <div className="episode-grid">
-            {seriesData.episodes.map((ep) => {
-              const isChecked = selectedVids.has(ep.vid);
-              return (
-                <button
-                  type="button"
-                  disabled={ep.locked === true}
-                  title={t(ep.locked ? '需在来源平台解锁' : undefined)}
-                  aria-pressed={isChecked}
-                  key={ep.vid}
-                  className={`episode-card ${isChecked ? 'selected' : ''}`}
-                  onClick={() => toggleVid(ep.vid)}
-                >
-                  <div className="checkbox-icon">
-                    {isChecked ? <CheckSquare size={18} className="icon-checked" /> : <Square size={18} className="icon-unchecked" />}
-                  </div>
-                  <div className="episode-info">
-                    <span className="episode-num">{t("第 {0} 集", [String(ep.vid_index).padStart(2, '0')])}</span>
-                    {t(ep.locked ? <span className="episode-title">{t("锁定 · 需在来源解锁")}</span> : ep.title && <span className="episode-title">{ep.title}</span>)}
-                  </div>
-                </button>
-              );
-            })}
+            {seriesData.episodes.map((ep) => (
+              <button
+                type="button"
+                disabled={ep.locked === true || openingPlayer}
+                title={t(ep.locked ? '需在来源平台解锁' : `在线播放第 ${ep.vid_index} 集`)}
+                key={ep.vid}
+                className="episode-card"
+                onClick={() => handlePlay(ep.vid_index)}
+              >
+                <div className="checkbox-icon">
+                  <Play size={16} />
+                </div>
+                <div className="episode-info">
+                  <span className="episode-num">{t("第 {0} 集", [String(ep.vid_index).padStart(2, '0')])}</span>
+                  {t(ep.locked ? <span className="episode-title">{t("锁定 · 需在来源解锁")}</span> : ep.title && <span className="episode-title">{ep.title}</span>)}
+                </div>
+              </button>
+            ))}
           </div>
         </div>
       )}

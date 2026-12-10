@@ -42,7 +42,7 @@ const fsp = require('fs/promises');
 const axios = require('axios');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
-const { randomUUID, createHash } = require('node:crypto');
+const { randomUUID, randomBytes, createHash } = require('node:crypto');
 
 const hongguo = require('./src/native/hongguo');
 const { boundedSignal, throwIfAborted } = require('./src/native/request-signal');
@@ -268,6 +268,7 @@ function getDefaultSettings() {
     max_concurrent: 20,
     ui_zoom: 1,
     download_quality: '1080p',
+    downloaded_play_mode: 'browser',
     download_metadata: false,
     custom_sources: [],
     playback_source_order: ['openhongguo', 'sdk', 'app', 'web'],
@@ -361,6 +362,7 @@ function getCurrentSettings() {
   merged.fast_conversion = merged.fast_conversion === true;
   merged.lights_off_mode = merged.lights_off_mode === true;
   merged.background_compat_transcode = merged.background_compat_transcode === true;
+  merged.downloaded_play_mode = merged.downloaded_play_mode === 'builtin' ? 'builtin' : 'browser';
   // 保证并发数合法
   const mc = parseInt(merged.max_concurrent, 10);
   MAX_CONCURRENT_DOWNLOADS = Number.isInteger(mc) && mc >= 1 && mc <= 20 ? mc : 20;
@@ -2548,6 +2550,143 @@ ipcMain.handle('show-in-folder', async (event, filePath) => {
     return { success: true };
   } catch (e) {
     return { success: false, error: e.message };
+  }
+});
+
+// ===== 本机 HTTP 流媒体播放服务（用于系统默认浏览器播放或内置播放器播放已下载/合并视频） =====
+let localPlayServer = null;
+let localPlayPort = 0;
+const localPlayTokens = new Map();
+
+function ensureLocalPlayServer() {
+  if (localPlayServer && localPlayPort > 0) return Promise.resolve(localPlayPort);
+  return new Promise((resolve, reject) => {
+    const http = require('node:http');
+    const server = http.createServer((req, res) => {
+      try {
+        const parsed = new URL(req.url || '/', 'http://127.0.0.1');
+        const watchMatch = /^\/watch\/([A-Za-z0-9_-]{16,128})$/.exec(parsed.pathname);
+        if (watchMatch) {
+          const entry = localPlayTokens.get(watchMatch[1]);
+          if (!entry || !fs.existsSync(entry.filePath)) {
+            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('视频文件不存在或链接已过期');
+            return;
+          }
+          const safeTitle = String(entry.title || path.basename(entry.filePath))
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+          const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title><style>html,body{margin:0;height:100%;background:#0b0c10;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center}header{position:fixed;top:0;left:0;right:0;padding:12px 20px;background:linear-gradient(180deg,rgba(0,0,0,.78),transparent);font-size:15px;font-weight:600;pointer-events:none;z-index:2}video{width:100vw;height:100vh;max-width:100%;max-height:100%;outline:none;background:#000}</style></head><body><header>${safeTitle}</header><video controls autoplay playsinline preload="metadata" src="/video/${watchMatch[1]}"></video></body></html>`;
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(html);
+          return;
+        }
+        const videoMatch = /^\/video\/([A-Za-z0-9_-]{16,128})$/.exec(parsed.pathname);
+        if (videoMatch) {
+          const entry = localPlayTokens.get(videoMatch[1]);
+          if (!entry || !fs.existsSync(entry.filePath)) {
+            res.writeHead(404);
+            res.end();
+            return;
+          }
+          const stat = fs.statSync(entry.filePath);
+          const total = stat.size;
+          const range = req.headers.range;
+          if (range) {
+            const m = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+            if (!m) { res.writeHead(416); res.end(); return; }
+            const start = m[1] ? Number(m[1]) : Math.max(0, total - Number(m[2] || 0));
+            const end = m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+            if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= total) {
+              res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+              res.end();
+              return;
+            }
+            res.writeHead(206, {
+              'Content-Range': `bytes ${start}-${end}/${total}`,
+              'Accept-Ranges': 'bytes',
+              'Content-Length': end - start + 1,
+              'Content-Type': 'video/mp4',
+              'Cache-Control': 'no-store',
+            });
+            if (req.method === 'HEAD') { res.end(); return; }
+            const stream = fs.createReadStream(entry.filePath, { start, end });
+            stream.on('error', () => { try { res.end(); } catch (_) {} });
+            stream.pipe(res);
+          } else {
+            res.writeHead(200, {
+              'Accept-Ranges': 'bytes',
+              'Content-Length': total,
+              'Content-Type': 'video/mp4',
+              'Cache-Control': 'no-store',
+            });
+            if (req.method === 'HEAD') { res.end(); return; }
+            const stream = fs.createReadStream(entry.filePath);
+            stream.on('error', () => { try { res.end(); } catch (_) {} });
+            stream.pipe(res);
+          }
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      } catch (_) {
+        try { res.writeHead(500); res.end(); } catch (__) {}
+      }
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      localPlayServer = server;
+      localPlayPort = server.address().port;
+      server.unref?.();
+      resolve(localPlayPort);
+    });
+  });
+}
+
+async function resolveLocalPlayUrls(filePath, title) {
+  if (typeof filePath !== 'string' || !filePath.trim()) throw new Error('缺少视频文件路径');
+  const resolved = path.resolve(filePath);
+  const recorded = isRecordedMediaFile(resolved);
+  if (!isInsideMediaRoot(resolved) && !recorded) throw new Error('只能播放下载目录中的视频文件');
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) throw new Error('视频文件不存在，可能已被移动或删除');
+  const port = await ensureLocalPlayServer();
+  let token = null;
+  for (const [key, item] of localPlayTokens.entries()) {
+    if (item.filePath === resolved) {
+      token = key;
+      if (title) item.title = title;
+      break;
+    }
+  }
+  if (!token) {
+    token = randomBytes(24).toString('base64url');
+    localPlayTokens.set(token, { filePath: resolved, title: title || path.basename(resolved) });
+    if (localPlayTokens.size > 128) {
+      const oldest = localPlayTokens.keys().next().value;
+      localPlayTokens.delete(oldest);
+    }
+  }
+  return {
+    watchUrl: `http://127.0.0.1:${port}/watch/${token}`,
+    videoUrl: `http://127.0.0.1:${port}/video/${token}`,
+  };
+}
+
+ipcMain.handle('play-downloaded-in-browser', async (_event, payload = {}) => {
+  try {
+    const { watchUrl } = await resolveLocalPlayUrls(payload.filePath, payload.title);
+    await shell.openExternal(watchUrl);
+    return { success: true, url: watchUrl };
+  } catch (error) {
+    return { success: false, error: error.message || '打开系统浏览器播放失败' };
+  }
+});
+
+ipcMain.handle('get-local-video-stream-url', async (_event, payload = {}) => {
+  try {
+    const { videoUrl } = await resolveLocalPlayUrls(payload.filePath, payload.title);
+    return { success: true, url: videoUrl };
+  } catch (error) {
+    return { success: false, error: error.message || '获取本地视频播放地址失败' };
   }
 });
 
@@ -5098,7 +5237,7 @@ ipcMain.handle('select-folder', async () => {
   return result.filePaths[0];
 });
 
-const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'download_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
+const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'download_quality', 'downloaded_play_mode', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
 
 function normalizeTextExportKinds(value) {
   return { danmaku: value?.danmaku === true, comments: value?.comments === true, reviews: value?.reviews === true };

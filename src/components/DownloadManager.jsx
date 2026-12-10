@@ -2,7 +2,7 @@ import { t, useLanguage, getLanguage } from '../i18n';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import useDialogKeyboard from './useDialogKeyboard';
 import './DownloadManager.css';
-import { Download, Trash2, RefreshCw, X, Film, Square, Folder, Play, Pause, Layers, ChevronDown, ChevronUp } from './icons';
+import { Download, Trash2, RefreshCw, X, Film, Square, Folder, Play, Pause, Layers, ChevronDown, ChevronUp, ExternalLink } from './icons';
 
 const STATUS_TEXT = {
   pending: '等待中',
@@ -59,6 +59,8 @@ function DownloadManager({ onNavigate, active = true }) {
   const [confirmAsk, setConfirmAsk] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [mergingId, setMergingId] = useState('');
+  const [playMode, setPlayMode] = useState('browser'); // 'browser' | 'builtin'
+  const [builtinPlayer, setBuiltinPlayer] = useState(null); // { title, url }
   const toastTimerRef = useRef(null);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -105,6 +107,9 @@ function DownloadManager({ onNavigate, active = true }) {
 
   useEffect(() => {
     if (!active) return;
+    window.electronAPI.getSettings?.().then((s) => {
+      if (activeRef.current) setPlayMode(s?.downloaded_play_mode === 'builtin' ? 'builtin' : 'browser');
+    }).catch(() => {});
     refresh();
     const verifyTimer = setTimeout(() => { refresh(true); }, 1000);
     loadQueue();
@@ -178,7 +183,10 @@ function DownloadManager({ onNavigate, active = true }) {
     };
   }, [active, refresh, loadQueue, loadMergeTasks, showToast]);
 
-  useDialogKeyboard(active && !!confirmAsk, () => setConfirmAsk(null), '.player-confirm');
+  useDialogKeyboard(active && (!!confirmAsk || !!builtinPlayer), () => {
+    if (builtinPlayer) setBuiltinPlayer(null);
+    else setConfirmAsk(null);
+  }, builtinPlayer ? '.dm-builtin-player-dialog' : '.player-confirm');
 
   // 按剧集分组聚合下载任务与合并任务
   const seriesGroups = useMemo(() => {
@@ -350,6 +358,45 @@ function DownloadManager({ onNavigate, active = true }) {
       showToast('已取消合并');
       await loadMergeTasks();
     } catch (e) { showToast(e.message || '取消合并失败', 'error'); }
+  };
+
+  const resolveGroupPlayableFile = (group) => {
+    if (group.latestMerge?.status === 'completed' && group.latestMerge.output) {
+      return { filePath: group.latestMerge.output, isMerged: true };
+    }
+    const completedEp = group.tasks.find(item => item.status === 'completed' && item.savePath);
+    if (completedEp) return { filePath: completedEp.savePath, isMerged: false };
+    return null;
+  };
+
+  const playGroup = async (group, mode = playMode) => {
+    const target = resolveGroupPlayableFile(group);
+    if (!target) {
+      showToast('暂无可播放的本地视频文件', 'error');
+      return;
+    }
+    try {
+      if (mode === 'browser') {
+        const res = await window.electronAPI.playDownloadedInBrowser({
+          filePath: target.filePath,
+          title: group.title,
+        });
+        if (!res?.success) throw new Error(res?.error || '打开系统浏览器播放失败');
+        showToast(`已在系统默认浏览器打开《${group.title}》`);
+      } else if (target.isMerged) {
+        const res = await window.electronAPI.getLocalVideoStreamUrl({
+          filePath: target.filePath,
+          title: group.title,
+        });
+        if (!res?.success || !res.url) throw new Error(res?.error || '打开内置播放器失败');
+        setBuiltinPlayer({ title: group.title, url: res.url });
+      } else {
+        const res = await window.electronAPI.playSeries({ seriesId: group.seriesId, resume: true });
+        if (!res?.success) throw new Error(res?.error || '打开内置播放器失败');
+      }
+    } catch (e) {
+      showToast(e.message || '播放失败', 'error');
+    }
   };
 
   const openGroupFolder = async (group) => {
@@ -557,6 +604,25 @@ function DownloadManager({ onNavigate, active = true }) {
                       </button>
                     )}
                     {(merge?.status === 'completed' || group.completed > 0) && (
+                      <>
+                        <button
+                          className="btn btn-primary btn-sm"
+                          title={t(playMode === 'builtin' ? '使用内置播放器播放（可在设置修改默认方式）' : '使用系统默认浏览器播放（可在设置修改默认方式）')}
+                          onClick={() => playGroup(group, playMode)}
+                        >
+                          <Play size={14} />{t("播放")}
+                        </button>
+                        <button
+                          className="btn btn-outline btn-sm"
+                          title={t(playMode === 'builtin' ? '改用系统默认浏览器播放' : '改用内置播放器播放')}
+                          onClick={() => playGroup(group, playMode === 'builtin' ? 'browser' : 'builtin')}
+                        >
+                          {playMode === 'builtin' ? <ExternalLink size={14} /> : <Film size={14} />}
+                          {t(playMode === 'builtin' ? '浏览器播' : '内置播放')}
+                        </button>
+                      </>
+                    )}
+                    {(merge?.status === 'completed' || group.completed > 0) && (
                       <button className="icon-btn" title={t("打开所在文件夹")} onClick={() => openGroupFolder(group)}>
                         <Folder size={16} />
                       </button>
@@ -628,6 +694,22 @@ function DownloadManager({ onNavigate, active = true }) {
       {toast && (
         <div className={`dm-toast dm-toast-${toast.type}`} role={toast.type === 'error' ? 'alert' : 'status'} onClick={() => setToast(null)}>
           {t(toast.text)}
+        </div>
+      )}
+
+      {builtinPlayer && (
+        <div className="player-confirm-mask" onClick={() => setBuiltinPlayer(null)}>
+          <div className="dm-builtin-player-dialog" role="dialog" aria-modal="true" aria-label={builtinPlayer.title} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
+            <div className="dm-builtin-player-head">
+              <strong>《{builtinPlayer.title}》</strong>
+              <button className="icon-btn" title={t("关闭")} onClick={() => setBuiltinPlayer(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="dm-builtin-player-body">
+              <video controls autoPlay playsInline src={builtinPlayer.url} />
+            </div>
+          </div>
         </div>
       )}
 

@@ -611,3 +611,42 @@
   gap: 4px;
   flex-shrink: 0;
 }
+
+/* ===== 内置合并视频播放弹窗 ===== */
+.dm-builtin-player-dialog {
+  width: min(960px, 92vw);
+  max-height: 90vh;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+.dm-builtin-player-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-primary);
+  font-size: 15px;
+}
+
+.dm-builtin-player-body {
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 360px;
+}
+
+.dm-builtin-player-body video {
+  width: 100%;
+  max-height: 78vh;
+  outline: none;
+  background: #000;
+}
