@@ -518,29 +518,53 @@ function DownloadManager({ onNavigate, active = true }) {
     } catch (e) { showToast(e.message || '打开文件夹失败', 'error'); }
   };
 
+  const parentDirOf = (filePath) => {
+    if (typeof filePath !== 'string' || !filePath) return '';
+    const idx = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
+    return idx > 0 ? filePath.slice(0, idx) : '';
+  };
+
   const askDeleteGroup = (group) => {
     const withFile = group.tasks.filter(item => item.status === 'completed').length;
-    const estBytes = group.tasks.reduce((sum, item) => sum + (item.totalBytes || item.receivedBytes || 0), 0);
+    const taskBytes = group.tasks.reduce((sum, item) => sum + (item.totalBytes || item.receivedBytes || 0), 0);
+    const mergeBytes = group.merges.reduce((sum, item) => sum + (Number(item.outputBytes) || 0), 0);
+    const estBytes = taskBytes + mergeBytes;
+    const folderCandidates = [...new Set([
+      ...group.tasks.map(item => item.customDir || parentDirOf(item.savePath)),
+      ...group.merges.map(item => parentDirOf(item.output)),
+    ].filter(Boolean))];
     setConfirmAsk({
       title: `删除《${group.title}》`,
       count: group.tasks.length,
       withFile,
       estBytes,
       hasMerges: group.merges.length > 0,
-      _del: false,
+      _del: true,
       onOk: async (deleteFiles) => {
         try {
           if (group.tasks.length > 0) {
-            const r = await window.electronAPI.deleteTasksWithFiles(group.tasks.map(item => item.id), deleteFiles);
+            const ids = group.tasks.map(item => item.id);
+            let r = await window.electronAPI.deleteTasksWithFiles(ids, deleteFiles);
+            if (!r?.success && deleteFiles) {
+              // If local files/folder are already missing or failed to unlink, skip file deletion and still remove records.
+              const fallback = await window.electronAPI.deleteTasksWithFiles(ids, false);
+              if (fallback?.success) r = fallback;
+            }
             if (!r?.success) throw new Error(r?.error || '删除任务失败');
           }
           for (const merge of group.merges) {
             if (merge.status !== 'running') {
-              await window.electronAPI.deleteMergeTask(merge.id).catch(() => {});
+              await window.electronAPI.deleteMergeTask(merge.id, { deleteFiles }).catch(() => {});
             }
           }
+          if (deleteFiles && folderCandidates.length > 0) {
+            await window.electronAPI.deleteSeriesDownloadFolder?.({
+              seriesId: group.seriesId,
+              paths: folderCandidates,
+            }).catch(() => {});
+          }
           await Promise.all([refresh(), loadMergeTasks(), loadQueue()]);
-          showToast(deleteFiles ? `已删除《${group.title}》的任务和本地分集文件` : `已移除《${group.title}》的记录`);
+          showToast(deleteFiles ? `已删除《${group.title}》的任务和本地文件` : `已移除《${group.title}》的记录`);
         } catch (e) { showToast(e.message || '删除失败', 'error'); }
       },
     });
@@ -874,21 +898,19 @@ function DownloadManager({ onNavigate, active = true }) {
             </div>
             <div className="player-confirm-msg">
               {confirmAsk.count > 0 ? (
-                <>
-                  <p>{t("共 ")}{t(confirmAsk.count)}{t(" 个分集任务，其中 ")}{t(confirmAsk.withFile)}{t(" 个已下载完成")}{t(confirmAsk.estBytes > 0 ? `（约 ${fmtSize(confirmAsk.estBytes)}）` : '')}。</p>
-                  <label className="dm-confirm-check">
-                    <input
-                      type="checkbox"
-                      checked={!!confirmAsk._del}
-                      onChange={(e) => setConfirmAsk({ ...confirmAsk, _del: e.target.checked })}
-                    />
-                    <span>{t("同时删除本地分集文件")}{t(confirmAsk.estBytes > 0 ? `（释放约 ${fmtSize(confirmAsk.estBytes)}）` : '')}</span>
-                  </label>
-                  <p className="dm-confirm-hint">{t("不勾选则只移除任务记录，磁盘上的视频文件会保留。")}</p>
-                </>
+                <p>{t("共 ")}{t(confirmAsk.count)}{t(" 个分集任务，其中 ")}{t(confirmAsk.withFile)}{t(" 个已下载完成")}{t(confirmAsk.estBytes > 0 ? `（约 ${fmtSize(confirmAsk.estBytes)}）` : '')}。</p>
               ) : (
-                <p>{t("将移除该剧的合并记录，已生成的合并视频文件仍保留在磁盘上。")}</p>
+                <p>{t("将移除该剧的下载与合并记录")}{t(confirmAsk.estBytes > 0 ? `（本地文件约 ${fmtSize(confirmAsk.estBytes)}）` : '')}。</p>
               )}
+              <label className="dm-confirm-check">
+                <input
+                  type="checkbox"
+                  checked={!!confirmAsk._del}
+                  onChange={(e) => setConfirmAsk({ ...confirmAsk, _del: e.target.checked })}
+                />
+                <span>{t("同时删除本地文件和文件夹")}{t(confirmAsk.estBytes > 0 ? `（释放约 ${fmtSize(confirmAsk.estBytes)}）` : '')}</span>
+              </label>
+              <p className="dm-confirm-hint">{t("勾选后将尝试删除该剧对应的本地文件夹（文件不存在或删除失败会自动跳过）；取消勾选则只移除记录。")}</p>
             </div>
             <div className="player-confirm-foot">
               <button className="btn btn-outline" onClick={() => setConfirmAsk(null)}>{t("取消")}</button>

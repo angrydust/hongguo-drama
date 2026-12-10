@@ -213,7 +213,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   mergeSeries: (seriesId, outputName, options) => ipcRenderer.invoke('merge-series', seriesId, outputName, options),
   cancelMerge: (id) => ipcRenderer.invoke('cancel-merge', id),
   getMergeTasks: () => ipcRenderer.invoke('get-merge-tasks'),
-  deleteMergeTask: (id) => ipcRenderer.invoke('delete-merge-task', id),
+  deleteMergeTask: (id, options) => ipcRenderer.invoke('delete-merge-task', id, options),
   onMergeProgress: (cb) => {
     const listener = (_e, data) => cb(data);
     ipcRenderer.on('merge-progress', listener);
@@ -268,6 +268,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 文件清理
   deleteTaskWithFiles: (taskId, deleteFiles) => ipcRenderer.invoke('delete-task', taskId, { deleteFiles }),
   deleteTasksWithFiles: (taskIds, deleteFiles) => ipcRenderer.invoke('delete-tasks', taskIds, { deleteFiles }),
+  deleteSeriesDownloadFolder: (payload) => ipcRenderer.invoke('delete-series-download-folder', payload),
   deleteSeriesFiles: (seriesId, options) => ipcRenderer.invoke('delete-series-files', seriesId, options),
   deleteEpisodeFile: (seriesId, vidIndex) => ipcRenderer.invoke('delete-episode-file', seriesId, vidIndex),
   getStorageUsage: () => ipcRenderer.invoke('get-storage-usage'),

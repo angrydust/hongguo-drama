@@ -3596,13 +3596,45 @@ ipcMain.handle('cancel-merge', async (event, id) => {
   return { success: true };
 });
 
-ipcMain.handle('delete-merge-task', async (event, id) => {
+ipcMain.handle('delete-merge-task', async (event, id, options = {}) => {
   const task = mergeTasks.find(m => m.id === id);
   if (task?.status === 'running') return { success: false, error: '请先取消合并，再移除记录' };
   const previous = mergeTasks;
   mergeTasks = mergeTasks.filter(m => m.id !== id);
   if (!saveMergeTasks()) { mergeTasks = previous; return { success: false, error: '无法保存任务记录' }; }
+  if (options?.deleteFiles === true && task?.output) {
+    try { await fs.promises.unlink(task.output); } catch (_) {}
+  }
   return { success: true };
+});
+
+ipcMain.handle('delete-series-download-folder', async (_event, payload = {}) => {
+  const sid = String(payload?.seriesId || '');
+  const rawPaths = Array.isArray(payload?.paths) ? payload.paths : [];
+  const root = path.resolve(String(getCurrentSettings().root || '').trim() || app.getPath('downloads'));
+  const candidates = new Set();
+  for (const item of rawPaths) {
+    if (typeof item !== 'string' || !item.trim()) continue;
+    const resolved = path.resolve(item.trim());
+    if (resolved !== root && pathInside(root, resolved)) candidates.add(resolved);
+  }
+  const removedDirs = [];
+  for (const dir of candidates) {
+    // Skip if any remaining task or merge from another series still references this folder.
+    const usedByOther = downloadTasks.some(t => String(t.hongguoInfo?.series_id || '') !== sid
+      && ((t.customDir && pathInside(dir, t.customDir)) || (t.savePath && pathInside(dir, t.savePath))))
+      || mergeTasks.some(m => String(m.seriesId || '') !== sid && m.output && pathInside(dir, m.output));
+    if (usedByOther) continue;
+    try {
+      const stat = await fs.promises.lstat(dir);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
+      await fs.promises.rm(dir, { recursive: true, force: true });
+      removedDirs.push(dir);
+    } catch (_) {
+      // Missing folder or permission/busy error: skip silently as requested.
+    }
+  }
+  return { success: true, removedDirs };
 });
 
 function saveMergeTasks() {

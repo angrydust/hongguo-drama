@@ -261,6 +261,32 @@ const runningMerge = () => ({ id: 'm', seriesId: 'A', status: 'running', total: 
     ui.unmount();
   });
 
+  await test('deleting a merged group defaults to deleting files and folder, skipping missing file errors', async () => {
+    const mergeDeletes = [], folderDeletes = [];
+    const merged = {
+      id: 'm-del', seriesId: 'D', seriesTitle: '待删剧 D', status: 'completed',
+      output: '/tmp/downloads/待删剧 D/待删剧 D_合集.mp4', outputName: '待删剧 D_合集.mp4', outputBytes: 2048, total: 10, startTime: 30,
+    };
+    const ui = mount({
+      getDownloadTasks: async () => [],
+      getMergeTasks: async () => [merged],
+      deleteMergeTask: async (id, opts) => { mergeDeletes.push({ id, deleteFiles: opts?.deleteFiles }); return { success: true }; },
+      deleteSeriesDownloadFolder: async payload => { folderDeletes.push(payload); return { success: true }; },
+    });
+    await ui.flush();
+    ui.find(n => n.type === 'button' && n.props.title === '删除本剧记录').props.onClick();
+    ui.render();
+    await ui.button('删除任务和文件').props.onClick();
+    await ui.flush();
+    assert.equal(mergeDeletes.length, 1);
+    assert.equal(mergeDeletes[0].id, 'm-del');
+    assert.equal(mergeDeletes[0].deleteFiles, true);
+    assert.equal(folderDeletes.length, 1);
+    assert.equal(folderDeletes[0].seriesId, 'D');
+    assert.equal(folderDeletes[0].paths[0], '/tmp/downloads/待删剧 D');
+    ui.unmount();
+  });
+
   console.log(`${passed}/${passed + failures} download manager checks passed`);
   process.exitCode = failures ? 1 : 0;
 })();

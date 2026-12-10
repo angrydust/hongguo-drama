@@ -29,17 +29,20 @@ async function main() {
   assert.ok(dialog, 'confirmation dialog must be rendered');
   assert.ok(text(dialog).includes('《长剧 A》'));
   const checkbox = descendants(dialog).find(node => node.type === 'input' && node.props.type === 'checkbox');
-  assert.equal(checkbox.props.checked, false, 'default must only delete records without deleting files');
-  assert.ok(ui.button('移除记录'));
-
-  checkbox.props.onChange({ target: { checked: true } }); ui.render();
+  assert.equal(checkbox.props.checked, true, 'default must check deleting local files and folder');
   assert.ok(ui.button('删除任务和文件'));
+
+  checkbox.props.onChange({ target: { checked: false } }); ui.render();
+  assert.ok(ui.button('移除记录'));
 
   descendants(ui.find(node => node.props.role === 'dialog'))
     .find(node => node.type === 'button' && text(node) === '取消').props.onClick(); ui.render();
   assert.equal(deleted.length, 0, 'canceling dialog must not delete');
 
   deleteBtn.props.onClick(); ui.render();
+  descendants(ui.find(node => node.props.role === 'dialog'))
+    .find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: false } });
+  ui.render();
   await ui.button('移除记录').props.onClick(); await ui.flush();
   assert.equal(deleted.length, 1);
   assert.equal(deleted[0].ids.length, 12);
@@ -48,6 +51,6 @@ async function main() {
   assert.equal(rows(ui).length, 1, 'failed delete must retain the series group');
 
   ui.unmount();
-  console.log('PASS download group delete: visible on series card, safe confirmation default, file-delete toggle, cancel and failure preservation');
+  console.log('PASS download group delete: visible on series card, default delete-files checked, toggle, cancel and failure preservation');
 }
 main().catch(error => { console.error(error.stack); process.exitCode = 1; });
