@@ -673,6 +673,39 @@ async function runTask(task) {
   }
 }
 
+function rebalanceDownloadConcurrency() {
+  const excess = runningDownloads.size - MAX_CONCURRENT_DOWNLOADS;
+  if (excess > 0) {
+    const runningTasks = downloadTasks
+      .filter((task) => runningDownloads.has(task.id) && task.status === 'downloading')
+      .sort((a, b) => (Number(a.progress) || 0) - (Number(b.progress) || 0)
+        || (Number(b.hongguoInfo?.vid_index) || 0) - (Number(a.hongguoInfo?.vid_index) || 0));
+    const toRequeue = runningTasks.slice(0, excess);
+    if (toRequeue.length > 0) {
+      const queuedIds = new Set(downloadQueue.map((item) => item.id));
+      for (const task of toRequeue) {
+        task.status = 'pending';
+        task.progress = 0;
+        task.receivedBytes = 0;
+        task.totalBytes = 0;
+        task.cancelled = false;
+        delete task.error;
+        if (!queuedIds.has(task.id)) {
+          downloadQueue.unshift(task);
+          queuedIds.add(task.id);
+        }
+        try { task.cancelSource?.cancel('并发数调整，重新排队'); } catch (_) {}
+        try { task.writer?.destroy(); } catch (_) {}
+        delete task.cancelSource;
+        delete task.writer;
+      }
+      try { saveDownloadTasks(); } catch (_) {}
+    }
+  }
+  pumpQueue();
+  sendToRenderer('download-queue-changed', {});
+}
+
 // 保留旧名，内部逻辑保持不变（多处调用点仍在用）
 function processDownloadQueue() {
   pumpQueue();
@@ -5420,6 +5453,7 @@ async function saveSettings(settings) {
       sendToRenderer('app-update-preference', merged.app_updates_enabled !== false);
     }
     getCurrentSettings(); // 刷新并发数
+    rebalanceDownloadConcurrency();
     const wasFallback = proxyStartupFallback;
     proxyStartupFallback = false;
     if (wasFallback) ensureBackgroundSchedules();
@@ -6024,6 +6058,24 @@ ipcMain.handle('get-queue-status', async () => ({
   queued: downloadQueue.length,
   maxConcurrent: MAX_CONCURRENT_DOWNLOADS,
 }));
+
+ipcMain.handle('set-max-concurrent', async (_event, limit) => {
+  const next = Math.max(1, Math.min(20, parseInt(limit, 10) || MAX_CONCURRENT_DOWNLOADS));
+  try {
+    const current = getCurrentSettings();
+    store.saveSettings({ ...current, max_concurrent: next });
+    MAX_CONCURRENT_DOWNLOADS = next;
+    rebalanceDownloadConcurrency();
+    return {
+      success: true,
+      maxConcurrent: MAX_CONCURRENT_DOWNLOADS,
+      active: Math.min(activeDownloads, MAX_CONCURRENT_DOWNLOADS),
+      queued: downloadQueue.length,
+    };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
 
 ipcMain.handle('open-folder', async (event, taskId) => {
   const task = downloadTasks.find((t) => t.id === taskId);

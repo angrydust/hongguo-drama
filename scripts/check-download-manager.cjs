@@ -233,6 +233,23 @@ const runningMerge = () => ({ id: 'm', seriesId: 'A', status: 'running', total: 
     ui.unmount();
   });
 
+  await test('concurrency picker updates maxConcurrent live via setMaxConcurrent', async () => {
+    const calls = [];
+    const ui = mount({
+      getQueueStatus: async () => ({ active: 5, queued: 10, maxConcurrent: 10 }),
+      setMaxConcurrent: async n => { calls.push(n); return { success: true, maxConcurrent: n, active: 5, queued: 10 }; },
+    });
+    await ui.flush();
+    const select = ui.find(n => n.type === 'select' && (n.props.className || '').includes('dm-concurrency-select'));
+    assert.ok(select, 'concurrency select must be rendered in DownloadManager toolbar');
+    assert.equal(select.props.value, 10);
+    await select.props.onChange({ target: { value: '15' } });
+    await ui.flush();
+    assert.deepEqual(calls, [15]);
+    assert.equal(ui.find(n => n.type === 'select' && (n.props.className || '').includes('dm-concurrency-select')).props.value, 15);
+    ui.unmount();
+  });
+
   console.log(`${passed}/${passed + failures} download manager checks passed`);
   process.exitCode = failures ? 1 : 0;
 })();

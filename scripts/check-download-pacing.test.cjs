@@ -116,3 +116,28 @@ test('quitting clears the scheduler timer without starting waiting work', async 
     h.context.quitCleanup = Promise.resolve(); h.pump(); await h.advance(1000);
     assert.deepEqual(h.started, ['1']); assert.equal(h.timers.every(timer => timer.cleared), true);
 });
+
+test('rebalanceDownloadConcurrency immediately scales active downloads up and down', async () => {
+    const h = fixture(1);
+    const t1 = h.add('1', '1', 'S', 1), t2 = h.add('2', '2', 'S', 2), t3 = h.add('3', '3', 'S', 3);
+    h.pump();
+    assert.deepEqual(h.started, ['1']);
+
+    // Scale up from 1 -> 3: immediately fills open slots.
+    h.context.MAX_CONCURRENT_DOWNLOADS = 3;
+    vm.runInContext('rebalanceDownloadConcurrency()', h.context);
+    assert.deepEqual(h.started, ['1', '2', '3']);
+
+    // Simulate active downloading state with different progress, then scale down 3 -> 1.
+    const cancelled = [];
+    t1.status = 'downloading'; t1.progress = 80; t1.cancelSource = { cancel: () => cancelled.push('1') };
+    t2.status = 'downloading'; t2.progress = 10; t2.cancelSource = { cancel: () => cancelled.push('2') };
+    t3.status = 'downloading'; t3.progress = 5; t3.cancelSource = { cancel: () => cancelled.push('3') };
+    h.context.MAX_CONCURRENT_DOWNLOADS = 1;
+    vm.runInContext('rebalanceDownloadConcurrency()', h.context);
+    assert.deepEqual(cancelled.sort(), ['2', '3'], 'lowest-progress active tasks must be cancelled and requeued');
+    assert.equal(t1.status, 'downloading', 'highest-progress task stays active');
+    assert.equal(t2.status, 'pending');
+    assert.equal(t3.status, 'pending');
+    assert.equal(h.context.downloadQueue.length, 2);
+});

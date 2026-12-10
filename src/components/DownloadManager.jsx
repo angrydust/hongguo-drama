@@ -56,7 +56,7 @@ function DownloadManager({ onNavigate, active = true }) {
   const [mergeTasks, setMergeTasks] = useState([]);
   const [expandedGroups, setExpandedGroups] = useState(() => new Set());
   const [toast, setToast] = useState(null);
-  const [queue, setQueue] = useState({ active: 0, queued: 0, maxConcurrent: 3 });
+  const [queue, setQueue] = useState({ active: 0, queued: 0, maxConcurrent: 20 });
   const [confirmAsk, setConfirmAsk] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [mergingId, setMergingId] = useState('');
@@ -516,6 +516,22 @@ function DownloadManager({ onNavigate, active = true }) {
     });
   };
 
+  const handleConcurrencyChange = async (nextLimit) => {
+    const clamped = Math.max(1, Math.min(20, parseInt(nextLimit, 10) || 20));
+    setQueue((prev) => ({ ...prev, maxConcurrent: clamped }));
+    try {
+      const r = await window.electronAPI.setMaxConcurrent?.(clamped);
+      if (r && !r.success) throw new Error(r.error || '并发线程数调整失败');
+      if (r && Number.isFinite(r.maxConcurrent)) {
+        setQueue((prev) => ({ ...prev, maxConcurrent: r.maxConcurrent, active: r.active ?? prev.active, queued: r.queued ?? prev.queued }));
+      }
+      showToast(`已切换为 ${clamped} 并发线程，正在实时生效`);
+    } catch (e) {
+      loadQueue();
+      showToast(e.message || '并发线程数调整失败', 'error');
+    }
+  };
+
   const allFailedIds = useMemo(() => tasks.filter(isFailedTask).map(item => item.id), [tasks]);
   const activeGroupCount = seriesGroups.filter(g => ['downloading', 'pending', 'merging'].includes(g.status)).length;
   const completedGroupCount = seriesGroups.filter(g => g.status === 'completed').length;
@@ -562,6 +578,19 @@ function DownloadManager({ onNavigate, active = true }) {
         >
           <RefreshCw size={15} />{t("扫描下载目录")}
         </button>
+        <label className="dm-concurrency-picker" title={t("同时下载的并发线程数（实时生效）")}>
+          <span>{t("并发线程")}</span>
+          <select
+            className="dm-concurrency-select"
+            aria-label={t("并发线程")}
+            value={queue.maxConcurrent || 20}
+            onChange={(e) => handleConcurrencyChange(e.target.value)}
+          >
+            {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => (
+              <option key={n} value={n}>{n}{t(" 线程")}</option>
+            ))}
+          </select>
+        </label>
         {onNavigate && (
           <button className="btn btn-primary dm-toolbar-end" onClick={() => onNavigate('download')}>
             <Film size={15} />{t("搜索与添加")}

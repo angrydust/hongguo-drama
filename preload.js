@@ -286,6 +286,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pauseAll: () => ipcRenderer.invoke('pause-all'),
   resumeAll: () => ipcRenderer.invoke('resume-all'),
   getQueueStatus: () => ipcRenderer.invoke('get-queue-status'),
+  setMaxConcurrent: (limit) => ipcRenderer.invoke('set-max-concurrent', limit),
 
   // 事件监听
   onDownloadProgress: (cb) => {
