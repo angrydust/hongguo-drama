@@ -1,8 +1,27 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { buildMergePlan, canUseHardwareFrames } = require('./merge-plan');
 const { localMediaEnv } = require('./child-env');
+
+function pickMergeConcurrency({ videoMode, encoder, total }) {
+  const cpus = Math.max(1, os.cpus()?.length || 4);
+  const count = Math.max(1, Number(total) || 1);
+  if (videoMode !== 'encode') {
+    // Stream-copy remux / audio-only normalize is mostly I/O + lightweight AAC; scale up to 8 workers.
+    return { concurrency: Math.min(count, Math.max(4, Math.min(8, cpus))), threadsPerWorker: 2 };
+  }
+  if (encoder === 'h264_videotoolbox') {
+    return { concurrency: Math.min(count, 4), threadsPerWorker: 0 };
+  }
+  if (encoder && encoder !== 'libx264') {
+    return { concurrency: Math.min(count, 3), threadsPerWorker: 0 };
+  }
+  const concurrency = Math.min(count, Math.max(1, Math.min(4, Math.floor(cpus / 4))));
+  const threadsPerWorker = Math.max(2, Math.min(8, Math.floor(cpus / concurrency)));
+  return { concurrency, threadsPerWorker };
+}
 
 function publishMergedOutput(source, destination) {
   try { fs.linkSync(source, destination); }
@@ -89,14 +108,27 @@ async function runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe,
       task.checked = ordered.length;
       emit(true);
     } else {
-      infos = [];
-      for (let i = 0; i < ordered.length; i++) {
-        check();
-        const info = await probe(ffprobePath, ordered[i].path, task);
-        check();
-        if (!info || info.duration <= 0) throw new Error(`第 ${ordered[i].vid_index} 集无法读取有效视频信息，请重新下载本集`);
-        infos.push(info); task.checked = i + 1; emit();
-      }
+      infos = new Array(ordered.length);
+      const probeConcurrency = Math.min(ordered.length, Math.max(4, Math.min(12, os.cpus()?.length || 4)));
+      let nextProbe = 0, probeFailure = null, checkedCount = 0;
+      const probeWorker = async () => {
+        while (!probeFailure && nextProbe < ordered.length) {
+          const i = nextProbe++;
+          try {
+            check();
+            const info = await probe(ffprobePath, ordered[i].path, task);
+            check();
+            if (!info || info.duration <= 0) throw new Error(`第 ${ordered[i].vid_index} 集无法读取有效视频信息，请重新下载本集`);
+            infos[i] = info;
+            task.checked = ++checkedCount;
+            emit();
+          } catch (error) {
+            if (!probeFailure) probeFailure = error;
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: probeConcurrency }, probeWorker));
+      if (probeFailure) throw probeFailure;
     }
     const plan = buildMergePlan(infos, { compatible });
     task.totalDuration = plan.totalDuration;
@@ -125,8 +157,7 @@ async function runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe,
         const started = Date.now(); let next = 0, failure;
         task.done = 0; task.progress = 0; task.encoder = encoder || 'copy';
         task.decoder = hardwareFrames ? 'videotoolbox' : 'software';
-        // Two hardware sessions avoid monopolising the device; software uses one bounded four-thread encoder.
-        const concurrency = encoder && encoder !== 'libx264' ? 2 : 1;
+        const { concurrency, threadsPerWorker } = pickMergeConcurrency({ videoMode: plan.videoMode, encoder, total: ordered.length });
         task.concurrency = concurrency; emit(true);
         const worker = async () => {
           while (!failure && next < ordered.length) {
@@ -139,7 +170,7 @@ async function runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe,
               if (plan.audioMode !== 'none') args.push('-map', infos[i].audio ? '0:a:0' : '1:a:0');
               if (plan.videoMode === 'encode') {
                 args.push('-vf', `setsar=1,fps=${plan.fps},settb=1/90000,setpts=PTS-STARTPTS`,
-                  '-c:v', encoder, ...(encoder === 'libx264' ? ['-preset', 'veryfast', '-threads', '4'] : []),
+                  '-c:v', encoder, ...(encoder === 'libx264' ? ['-preset', 'veryfast', '-threads', String(threadsPerWorker)] : []),
                   '-b:v', String(plan.videoBitrate), '-maxrate', String(plan.videoBitrate * 1.5), '-bufsize', String(plan.videoBitrate * 3),
                   '-profile:v', 'high', ...(hardwareFrames ? [] : ['-pix_fmt', 'yuv420p']), '-bf', '0', '-g', String(Math.round(plan.fps * 2)));
               } else {
@@ -214,4 +245,4 @@ async function runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe,
     task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
   }
 }
-module.exports = { runMerge, stopMergeChildren, publishMergedOutput, cleanupMergeTemps };
+module.exports = { runMerge, stopMergeChildren, publishMergedOutput, cleanupMergeTemps, pickMergeConcurrency };

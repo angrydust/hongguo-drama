@@ -122,9 +122,21 @@ assert.ok(uiSource.includes('Number(a.hongguoInfo?.vid_index)'), 'DownloadManage
 const naturalTasks = [72, 70, 71].map((index, i) => ({ id: String(index), status: i === 1 ? 'pending' : 'completed', startTime: index * 100, hongguoInfo: { series_id: 'same', vid_index: index } }));
 naturalTasks.sort((a, b) => (Number(a.hongguoInfo?.vid_index) || 0) - (Number(b.hongguoInfo?.vid_index) || 0) || (a.startTime || 0) - (b.startTime || 0));
 assert.deepEqual(Array.from(naturalTasks, task => task.hongguoInfo.vid_index), [70, 71, 72], 'episodes in the same series must stay in natural order across completion events');
+function checkConcurrency() {
+  const { pickMergeConcurrency } = require('../src/native/merge-runner');
+  const copy = pickMergeConcurrency({ videoMode: 'copy', encoder: null, total: 80 });
+  assert.ok(copy.concurrency >= 4 && copy.concurrency <= 8, `stream-copy normalize must scale across workers, got ${copy.concurrency}`);
+  assert.equal(pickMergeConcurrency({ videoMode: 'copy', encoder: null, total: 2 }).concurrency, 2);
+  assert.equal(pickMergeConcurrency({ videoMode: 'encode', encoder: 'h264_videotoolbox', total: 80 }).concurrency, 4);
+  assert.equal(pickMergeConcurrency({ videoMode: 'encode', encoder: 'h264_nvenc', total: 80 }).concurrency, 3);
+  const sw = pickMergeConcurrency({ videoMode: 'encode', encoder: 'libx264', total: 80 });
+  assert.ok(sw.concurrency >= 1 && sw.concurrency <= 4 && sw.threadsPerWorker >= 2, `software encode sizing invalid: ${JSON.stringify(sw)}`);
+  console.log('PASS merge concurrency: multi-worker copy/remux, 4x videotoolbox, 3x hw, scaled libx264');
+}
 (async () => {
   await checkSpacePreflight();
   checkPublish();
   checkHardware();
+  checkConcurrency();
   console.log('PASS merge planning: dynamic H.264 copy, lossless HEVC TS remux, mixed-codec encode, audio repair, source bitrate and duration');
 })().catch(error => { console.error('FAIL ' + error.message); process.exitCode = 1; });

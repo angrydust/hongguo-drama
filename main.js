@@ -2383,6 +2383,7 @@ function probeVideoInfo(ffprobePath, file, task, rejectToolErrors = false) {
       '-show_entries', 'stream=codec_type,codec_name,codec_tag_string,profile,level,width,height,pix_fmt,sample_aspect_ratio,r_frame_rate,time_base,extradata_hash,sample_rate,channels,channel_layout,bit_rate,color_range,color_space,color_transfer,color_primaries,field_order:format=duration,bit_rate,size', '-of', 'json', file],
       { timeout: 30000, env: localMediaEnv() }, (err, stdout) => {
         if (task?.child === child) delete task.child;
+        task?.children?.delete?.(child);
         if (err) {
           if (rejectToolErrors && (typeof err.code === 'string' || err.killed)) {
             return reject(Object.assign(new Error('视频检查工具无法运行，请检查安装与权限后重试'), { code: 'LOCAL_MEDIA_TOOL_ERROR', cause: err }));
@@ -2392,7 +2393,10 @@ function probeVideoInfo(ffprobePath, file, task, rejectToolErrors = false) {
         try { resolve(require('./src/native/merge-plan').readMergeInfo(JSON.parse(stdout))); }
         catch (_) { resolve(null); }
       });
-    if (task) task.child = child;
+    if (task) {
+      task.child = child;
+      task.children?.add?.(child);
+    }
   });
 }
 
@@ -3413,18 +3417,33 @@ async function startMergeSeries(seriesId, outputName, options = {}) {
     let precheckedInfos;
     if (options?.require1080 === true) {
       const below1080 = [];
-      precheckedInfos = [];
-      for (const episode of ordered) {
-        let info;
-        try { info = await probeVideoInfo(ffprobePath, episode.path, undefined, true); }
-        catch (_) { info = null; }
-        if (!info || !(info.w > 0) || !(info.h > 0)) {
-          return { success: false, code: 'MERGE_1080_UNAVAILABLE',
-            error: `第 ${episode.vid_index} 集视频信息读取失败，无法确认是否达到 1080P；请选择快速合并或兼容合并。` };
+      precheckedInfos = new Array(ordered.length);
+      const probeConcurrency = Math.min(ordered.length, Math.max(4, Math.min(12, require('os').cpus()?.length || 4)));
+      let nextIdx = 0;
+      let probeError = null;
+      const runPrecheck = async () => {
+        while (!probeError && nextIdx < ordered.length) {
+          const i = nextIdx++;
+          const episode = ordered[i];
+          let info;
+          try { info = await probeVideoInfo(ffprobePath, episode.path, undefined, true); }
+          catch (_) { info = null; }
+          if (!info || !(info.w > 0) || !(info.h > 0)) {
+            if (!probeError) {
+              probeError = { success: false, code: 'MERGE_1080_UNAVAILABLE',
+                error: `第 ${episode.vid_index} 集视频信息读取失败，无法确认是否达到 1080P；请选择快速合并或兼容合并。` };
+            }
+            return;
+          }
+          precheckedInfos[i] = info;
         }
+      };
+      await Promise.all(Array.from({ length: probeConcurrency }, runPrecheck));
+      if (probeError) return probeError;
+      for (let i = 0; i < ordered.length; i++) {
+        const info = precheckedInfos[i];
         const quality = Math.min(info.w, info.h);
-        precheckedInfos.push(info);
-        if (quality < 1080) below1080.push({ index: episode.vid_index, quality, w: info.w, h: info.h });
+        if (quality < 1080) below1080.push({ index: ordered[i].vid_index, quality, w: info.w, h: info.h });
       }
       if (below1080.length) {
         const shown = below1080.slice(0, 3).map(item => `第 ${item.index} 集实际为 ${item.quality}P（${item.w}×${item.h}）`).join('、');
