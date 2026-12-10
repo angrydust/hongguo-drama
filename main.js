@@ -5453,7 +5453,7 @@ async function saveSettings(settings) {
       sendToRenderer('app-update-preference', merged.app_updates_enabled !== false);
     }
     getCurrentSettings(); // 刷新并发数
-    rebalanceDownloadConcurrency();
+    if (typeof rebalanceDownloadConcurrency === 'function') rebalanceDownloadConcurrency();
     const wasFallback = proxyStartupFallback;
     proxyStartupFallback = false;
     if (wasFallback) ensureBackgroundSchedules();
