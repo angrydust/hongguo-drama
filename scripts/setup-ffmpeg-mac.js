@@ -12,11 +12,11 @@ const sha256 = file => createHash('sha256').update(fs.readFileSync(file)).digest
 try {
   assert(process.platform === 'darwin', '需要 macOS');
   const architectures = process.argv.length > 2 ? process.argv.slice(2) : [process.arch];
-  assert(architectures.every(arch => ['arm64', 'x64'].includes(arch)), '仅支持 arm64 或 x64');
+  assert(architectures.every(arch => arch === 'arm64'), '仅支持 arm64（Apple Silicon）');
   for (const arch of new Set(architectures)) {
-    assert(arch !== 'arm64' || process.arch === 'arm64', 'arm64 工具需要在 Apple Silicon macOS 构建');
+    assert(process.arch === 'arm64', 'arm64 工具需要在 Apple Silicon macOS 构建');
     const dest = path.join(root, `darwin-${arch}`);
-    const script = path.resolve(__dirname, arch === 'x64' ? 'build-ffmpeg-source-mac-x64.sh' : 'build-ffmpeg-source-mac.sh');
+    const script = path.resolve(__dirname, 'build-ffmpeg-source-mac.sh');
     const manifestPath = path.join(dest, 'build-manifest.json');
     const scriptHash = sha256(script);
     let saved;
@@ -33,7 +33,7 @@ try {
     for (const name of names) {
       const binary = path.join(dest, name);
       fs.chmodSync(binary, 0o755);
-      execFileSync('/usr/bin/lipo', [binary, '-verify_arch', arch === 'x64' ? 'x86_64' : 'arm64']);
+      execFileSync('/usr/bin/lipo', [binary, '-verify_arch', 'arm64']);
       const dependencies = execFileSync('/usr/bin/otool', ['-L', binary], { encoding: 'utf8' }).trim().split('\n').slice(1);
       assert(dependencies.length && dependencies.every(line => /^\s+\/(usr\/lib|System\/Library)\//.test(line)), '工具含非系统动态库');
       console.log(name + ': 源码构建校验、' + arch + ' 与系统库依赖通过');
@@ -57,7 +57,7 @@ try {
       fs.writeFileSync(helperManifest, JSON.stringify({ source: helperSource, script_sha256: sha256(helperScript), patch_sha256: sha256(helperPatch), sha256: sha256(helper) }, null, 2) + '\n');
     }
     fs.chmodSync(helper, 0o755);
-    execFileSync('/usr/bin/lipo', [helper, '-verify_arch', arch === 'x64' ? 'x86_64' : 'arm64']);
+    execFileSync('/usr/bin/lipo', [helper, '-verify_arch', 'arm64']);
     const helperDependencies = execFileSync('/usr/bin/otool', ['-L', helper], { encoding: 'utf8' }).trim().split('\n').slice(1);
     assert(helperDependencies.length && helperDependencies.every(line => /^\s+\/(usr\/lib|System\/Library)\//.test(line)), 'ByteVC2组件含非系统动态库');
     const decoders = execFileSync(helper, ['-hide_banner', '-decoders'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });

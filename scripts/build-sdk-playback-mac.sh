@@ -13,15 +13,11 @@ if [ "$(uname -s)" != "Darwin" ]; then
     printf '%s\n' "This helper build currently supports macOS only." >&2
     exit 1
 fi
-if [ "$ARCH" != "arm64" ] && [ "$ARCH" != "x64" ]; then
-    printf '%s\n' "Architecture must be arm64 or x64." >&2
+if [ "$ARCH" != "arm64" ]; then
+    printf '%s\n' "Architecture must be arm64." >&2
     exit 1
 fi
-# `uname -m` reports x86_64 on Intel and under Rosetta, while this script names the target x64.
-TARGET_ARCH="$ARCH"
-if [ "$ARCH" = "x64" ]; then
-    TARGET_ARCH="x86_64"
-fi
+TARGET_ARCH="arm64"
 if [ "$TARGET_ARCH" != "$(uname -m)" ]; then
     printf '%s\n' "Build $ARCH on a matching host architecture." >&2
     exit 1

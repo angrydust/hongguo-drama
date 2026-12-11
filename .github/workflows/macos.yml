@@ -1,5 +1,5 @@
-# Hongguo Drama: cloud-built unsigned macOS arm64 & Intel x64 candidates.
-name: macOS arm64 and x64 unsigned candidates
+# Hongguo Drama: cloud-built unsigned macOS arm64 candidate.
+name: macOS arm64 unsigned candidate
 
 on:
   workflow_dispatch:
@@ -20,9 +20,6 @@ jobs:
         include:
           - arch: arm64
             lipo_arch: arm64
-            runner: macos-15
-          - arch: x64
-            lipo_arch: x86_64
             runner: macos-15
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -61,7 +58,7 @@ jobs:
           path: |
             build/ffmpeg/darwin-${{ matrix.arch }}
             build/ffmpeg/LIBREMPEG-*
-          key: macos-${{ matrix.arch }}-media-${{ hashFiles('scripts/setup-ffmpeg-mac.js', 'scripts/build-ffmpeg-source-mac.sh', 'scripts/build-ffmpeg-source-mac-x64.sh', 'scripts/build-librempeg-source.sh', 'scripts/librempeg-videotoolbox-prototype.patch') }}
+          key: macos-${{ matrix.arch }}-media-${{ hashFiles('scripts/setup-ffmpeg-mac.js', 'scripts/build-ffmpeg-source-mac.sh', 'scripts/build-librempeg-source.sh', 'scripts/librempeg-videotoolbox-prototype.patch') }}
 
       - name: Ensure pkg-config is available
         if: ${{ steps.sdk-cache.outputs.cache-hit != 'true' || steps.media-cache.outputs.cache-hit != 'true' }}
@@ -157,18 +154,13 @@ jobs:
           name: macos-arm64-candidate
           path: macos-stage
 
-      - uses: actions/download-artifact@v4
-        with:
-          name: macos-x64-candidate
-          path: macos-stage
-
-      - name: Verify both macOS architectures and generate latest-mac.yml
+      - name: Verify macOS arm64 artifacts and generate latest-mac.yml
         env:
           SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
         run: |
           npm ci --no-audit --no-fund --ignore-scripts
           test "$(cat macos-stage/SOURCE-SHA.txt)" = "$SOURCE_SHA"
-          (cd macos-stage && sha256sum -c MACOS-arm64-SHA256SUMS.txt && sha256sum -c MACOS-x64-SHA256SUMS.txt)
+          (cd macos-stage && sha256sum -c MACOS-arm64-SHA256SUMS.txt)
           node -e '
             const fs = require("node:fs");
             const path = require("node:path");
@@ -176,7 +168,7 @@ jobs:
             const yaml = require("js-yaml");
             const pkg = require("./package.json");
             const pub = pkg.version.replace(/^(\d+\.\d+)\.0$/, "$1");
-            const files = ["arm64", "x64"].map(arch => {
+            const files = ["arm64"].map(arch => {
               const url = `hongguo-downloader-${pub}-mac-${arch}.zip`;
               const buf = fs.readFileSync(path.join("macos-stage", url));
               return { url, sha512: crypto.createHash("sha512").update(buf).digest("base64"), size: buf.length };

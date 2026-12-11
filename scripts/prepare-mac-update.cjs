@@ -8,18 +8,18 @@ const { execFileSync } = require('node:child_process');
 const yaml = require('js-yaml');
 const pkg = require('../package.json');
 const publicVersion = pkg.version.replace(/^(\d+\.\d+)\.0$/, '$1');
-const [arm64App, x64App, output] = process.argv.slice(2);
+const [arm64App, output] = process.argv.slice(2);
 assert.equal(process.platform, 'darwin', 'Mac update packages require macOS');
-assert(arm64App && x64App && output, 'Usage: node scripts/prepare-mac-update.cjs ARM64.app X64.app OUTPUT');
+assert(arm64App && output, 'Usage: node scripts/prepare-mac-update.cjs ARM64.app OUTPUT');
 const run = (command, args) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const files = [];
 fs.mkdirSync(output, { recursive: true });
-for (const [arch, source] of [['arm64', arm64App], ['x64', x64App]]) {
+for (const [arch, source] of [['arm64', arm64App]]) {
   const app = path.resolve(source);
   const plist = path.join(app, 'Contents/Info.plist');
   assert.equal(run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', plist]), pkg.version);
   const executable = run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', plist]);
-  assert.equal(run('lipo', ['-archs', path.join(app, 'Contents/MacOS', executable)]), arch === 'arm64' ? 'arm64' : 'x86_64');
+  assert.equal(run('lipo', ['-archs', path.join(app, 'Contents/MacOS', executable)]), 'arm64');
   run('codesign', ['--verify', '--deep', '--strict', app]);
   run('xcrun', ['stapler', 'validate', app]);
   const url = `hongguo-downloader-${publicVersion}-mac-${arch}.zip`;

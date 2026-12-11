@@ -24,7 +24,7 @@ on:
         type: string
         required: true
       macos_run_id:
-        description: Optional successful macOS (arm64 + x64) candidate run ID
+        description: Optional successful macOS (arm64) candidate run ID
         type: string
         required: false
         default: ''
@@ -84,12 +84,10 @@ jobs:
 
           if [ -n "$MACOS_RUN_ID" ]; then
             test "$(cat cloud/macos/SOURCE-SHA.txt)" = "$SOURCE_SHA"
-            (cd cloud/macos && sha256sum -c MACOS-arm64-SHA256SUMS.txt && sha256sum -c MACOS-x64-SHA256SUMS.txt)
+            (cd cloud/macos && sha256sum -c MACOS-arm64-SHA256SUMS.txt)
             cp \
               "cloud/macos/Hongguo-$VERSION-mac-arm64.dmg" \
-              "cloud/macos/Hongguo-$VERSION-mac-x64.dmg" \
               "cloud/macos/hongguo-downloader-$VERSION-mac-arm64.zip" \
-              "cloud/macos/hongguo-downloader-$VERSION-mac-x64.zip" \
               "cloud/macos/latest-mac.yml" \
               cloud/publish/
             for src in cloud/macos/*corresponding-source.tar.gz; do

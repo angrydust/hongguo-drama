@@ -14,7 +14,7 @@ REPO = 'angrydust/hongguo-drama'
 OLD_SHA = 'b99555519d97065b16753cd66326eb62894ec34a'
 DOCKER_NAME = 'hongguo-drama-6.5-docker-amd64.tar.gz'
 DOCKER_SHA = '794fea0c49837e075521d3b62d7f831ef3baf93672fcbee11e3c29a5c82e7292'
-INPUTS = ['build-ffmpeg-source-mac.sh', 'build-ffmpeg-source-mac-x64.sh',
+INPUTS = ['build-ffmpeg-source-mac.sh',
           'build-librempeg-source.sh', 'librempeg-videotoolbox-prototype.patch',
           'software-player-assets.json', 'setup-software-player.cjs',
           'build-ffmpeg-source-win.sh', 'build-ffmpeg-source-linux.sh']

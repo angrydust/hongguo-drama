@@ -4,13 +4,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const arch = process.argv[2] || process.arch;
-assert(['arm64', 'x64'].includes(arch), 'Expected arm64 or x64');
+assert(arch === 'arm64', 'Expected arm64');
 const binary = name => path.resolve(__dirname, `../build/ffmpeg/darwin-${arch}`, name);
 const run = (name, args) => execFileSync(binary(name), args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-ffmpeg-check-'));
 try {
   for (const name of ['ffmpeg', 'ffprobe']) {
-    execFileSync('/usr/bin/lipo', [binary(name), '-verify_arch', arch === 'x64' ? 'x86_64' : 'arm64']);
+    execFileSync('/usr/bin/lipo', [binary(name), '-verify_arch', 'arm64']);
     const dependencies = execFileSync('/usr/bin/otool', ['-L', binary(name)], { encoding: 'utf8' }).trim().split('\n').slice(1);
     assert(dependencies.length && dependencies.every(line => /^\s+\/(usr\/lib|System\/Library)\//.test(line)), 'Non-system dynamic dependency');
     assert.match(run(name, ['-version']), /version 9\.0\.2/);
