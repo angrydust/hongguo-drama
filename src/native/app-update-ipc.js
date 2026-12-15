@@ -71,6 +71,27 @@ function registerAppUpdateIpc({
           quitApp: () => app.quit(),
         })
         : null;
+      const multiDownload = proc.platform === 'darwin'
+        ? async ({ updateInfo, expectedVersion, signal, onProgress }) => {
+          const path = require('node:path');
+          const os = require('node:os');
+          const { pickUpdateAsset, downloadFileMultiThreaded, DEFAULT_CONCURRENCY } = require('./update-multi-downloader');
+          const asset = pickUpdateAsset(updateInfo, { arch: proc.arch, expectedVersion });
+          if (!asset || !asset.sha512) return '';
+          const cacheRoot = path.join(typeof app.getPath === 'function' ? app.getPath('temp') : os.tmpdir(), 'hongguo-drama-updates');
+          const destPath = path.join(cacheRoot, asset.fileName);
+          return downloadFileMultiThreaded({
+            url: asset.url,
+            destPath,
+            expectedSha512: asset.sha512,
+            expectedSize: asset.size,
+            concurrency: DEFAULT_CONCURRENCY,
+            axios,
+            signal,
+            onProgress,
+          });
+        }
+        : null;
       installer = require('./app-update-installer').createUpdateInstaller({
         updater,
         currentVersion: APP_VERSION,
@@ -78,6 +99,7 @@ function registerAppUpdateIpc({
         installBlocker: getInstallBlocker,
         emit: state => sendToRenderer('app-update-state', state),
         macSelfReplace,
+        multiDownload,
       });
       setAppUpdateInstallerRef(installer);
     }

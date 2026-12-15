@@ -1,6 +1,6 @@
 const { availableRelease } = require('./app-update');
 
-function createUpdateInstaller({ updater, currentVersion, isEnabled, installBlocker, emit, macSelfReplace = null }) {
+function createUpdateInstaller({ updater, currentVersion, isEnabled, installBlocker, emit, macSelfReplace = null, multiDownload = null }) {
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;
   updater.allowDowngrade = false;
@@ -11,7 +11,7 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
   updater.logger = null;
   updater.setFeedURL({ provider: 'github', owner: 'angrydust', repo: 'hongguo-drama' });
   let state = { supported: true, reason: '', status: 'idle', version: null, percent: 0, error: '', downloaded: false };
-  let operation = null, cancellationToken = null, generation = 0, operationGeneration = 0;
+  let operation = null, cancellationToken = null, abortController = null, generation = 0, operationGeneration = 0;
   let nativeInstallListener = null, nativeReadyVersion = null, downloadedFile = '';
   const getState = () => ({ ...state });
   const update = patch => { state = { ...state, ...patch }; emit(getState()); };
@@ -47,6 +47,7 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
     downloadedFile = '';
     update({ status: 'idle', version: null, percent: 0, error: '', downloaded: false });
     cancellationToken?.cancel();
+    abortController?.abort();
     return { success: true, state: getState() };
   }
   function download(expectedVersion) {
@@ -74,9 +75,40 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
         }
         cancellationToken = result.cancellationToken;
         update({ status: 'downloading' });
-        const files = await updater.downloadUpdate(cancellationToken);
-        if (request !== generation || !isEnabled()) return fail('更新已取消。');
-        if (!downloadedFile && Array.isArray(files) && typeof files[0] === 'string') downloadedFile = files[0];
+        let usedMulti = false;
+        if (typeof multiDownload === 'function' && macSelfReplace?.shouldUse?.()) {
+          abortController = new AbortController();
+          try {
+            const multiFile = await multiDownload({
+              updateInfo: result.updateInfo,
+              expectedVersion,
+              signal: abortController.signal,
+              onProgress: progress => {
+                if (request !== generation || state.status !== 'downloading' || !isEnabled()) return;
+                const percent = Math.max(0, Math.min(100, Math.floor(Number(progress?.percent) || 0)));
+                if (percent !== state.percent) update({ percent });
+              },
+            });
+            if (request !== generation || !isEnabled()) return fail('更新已取消。');
+            if (typeof multiFile === 'string' && multiFile) {
+              downloadedFile = multiFile;
+              usedMulti = true;
+            }
+          } catch (multiErr) {
+            if (request !== generation || !isEnabled() || abortController.signal.aborted) {
+              return fail('更新已取消。');
+            }
+            // Fall back to electron-updater single-stream download on unexpected range/network errors.
+            update({ percent: 0 });
+          } finally {
+            abortController = null;
+          }
+        }
+        if (!usedMulti) {
+          const files = await updater.downloadUpdate(cancellationToken);
+          if (request !== generation || !isEnabled()) return fail('更新已取消。');
+          if (!downloadedFile && Array.isArray(files) && typeof files[0] === 'string') downloadedFile = files[0];
+        }
         // Only this operation's verified completion can make the update installable.
         update({ status: 'downloaded', percent: 100, error: '', downloaded: true });
         return { success: true, state: getState() };
@@ -86,7 +118,7 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
         update({ status: 'error', error: formatDownloadError(err) });
         return fail(state.error);
       }
-    })().finally(() => { operation = null; cancellationToken = null; });
+    })().finally(() => { operation = null; cancellationToken = null; abortController = null; });
     return operation;
   }
   function clearNativeInstall() {
