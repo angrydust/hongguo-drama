@@ -76,7 +76,7 @@
     "asarUnpack": [
       "build/sdk-playback/**/*"
     ],
-    "artifactName": "hongguo-downloader-10.0-${os}-${arch}.${ext}",
+    "artifactName": "hongguo-downloader-10.1-${os}-${arch}.${ext}",
     "win": {
       "files": [
         "build/sdk-playback/win32-${arch}/hongguo-sdk-playback.exe"
@@ -123,7 +123,7 @@
       ]
     },
     "portable": {
-      "artifactName": "${productName}-10.0-便携版.${ext}"
+      "artifactName": "${productName}-10.1-便携版.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -131,7 +131,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "红果短剧下载器",
-      "artifactName": "hongguo-downloader-10.0-win-x64-setup.${ext}"
+      "artifactName": "hongguo-downloader-10.1-win-x64-setup.${ext}"
     },
     "mac": {
       "files": [
@@ -247,7 +247,7 @@
         }
       ],
       "syncDesktopName": true,
-      "artifactName": "hongguo-downloader-10.0-linux-x64.${ext}",
+      "artifactName": "hongguo-downloader-10.1-linux-x64.${ext}",
       "extraFiles": [
         {
           "from": "build/linux-AppRun.sh",
