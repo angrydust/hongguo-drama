@@ -1,7 +1,7 @@
 import { t, useLanguage } from './i18n';
 // 红果短剧：版本及发行状态见 package.json 和 docs/release-6.4.md。
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
-import { Film, Download, Settings, Play, Home, Search, Clock, User, Moon, Sun, RefreshCw, Sparkles } from './components/icons';
+import { Film, Download, Settings, Play, Home, Search, Clock, Moon, Sun, RefreshCw, Sparkles } from './components/icons';
 import HongguoDownload from './components/HongguoDownload';
 import DownloadManager from './components/DownloadManager';
 import SettingsPage from './components/Settings';
@@ -16,7 +16,7 @@ import AppUpdateNotice from './components/AppUpdateNotice';
 import AnnouncementNotice from './components/AnnouncementNotice';
 import DramaFeed from './components/DramaFeed';
 import ImmersiveFeed from './components/ImmersiveFeed';
-import AccountManagement from './components/AccountManagement';
+import ReleaseCalendar from './components/ReleaseCalendar';
 
 const MENU = [
   { id: 'browse', label: '发现短剧', icon: Home },
@@ -25,8 +25,8 @@ const MENU = [
   { id: 'download', label: '搜索与下载', icon: Search },
   { id: 'player', label: '我的剧库', icon: Play },
   { id: 'history', label: '观看记录', icon: Clock },
+  { id: 'calendar', label: '收藏与上新', icon: Clock },
   { id: 'manager', label: '下载管理', icon: Download },
-  { id: 'account', label: '红果账号', icon: User },
   { id: 'settings', label: '设置', icon: Settings },
 ];
 
@@ -82,14 +82,7 @@ export default function App({ platformPages = {} }) {
     });
   }, [mobile]);
 
-  useEffect(() => {
-    if (mobile || page !== 'immersive') return undefined;
-    let cancelled = false;
-    window.electronAPI.setWindowLayout?.('immersive')
-      .then(result => { if (!cancelled && result?.success) setLayout(result.mode || 'landscape'); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [mobile, page]);
+  // 沉浸刷剧保持当前窗口尺寸与状态，不再自动调整窗口大小。
 
   useEffect(() => {
     if (typeof window.addEventListener !== 'function') return undefined;
@@ -139,7 +132,7 @@ export default function App({ platformPages = {} }) {
         return;
       }
       if (data.payload) setPlayerTarget({ ...data.payload, ts: Date.now() });
-      navigate(data.page);
+      navigate(data.page === 'account' ? 'calendar' : data.page);
     });
   }, []);
 
@@ -195,9 +188,9 @@ export default function App({ platformPages = {} }) {
           }} />;
       case 'history':
         return <WatchHistory active={page === id} onNavigate={navigate} />;
-      case 'account':
-        return <AccountManagement active={page === id} opening={calendarOpening} onNavigate={navigate} onPlay={async ({ seriesId }) => {
-          if (pageRef.current !== 'account' || calendarOpeningRef.current) return;
+      case 'calendar':
+        return <ReleaseCalendar opening={calendarOpening} active={page === id} onPlay={async ({ seriesId }) => {
+          if (pageRef.current !== 'calendar' || calendarOpeningRef.current) return;
           const version = ++calendarRequest.current;
           calendarOpeningRef.current = true;
           setCalendarOpening(seriesId);

@@ -213,7 +213,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     setSaveError('');
     try {
       // Submit only edited fields; the main process merges newer playback options.
-      const editable = ['root', 'name_format', 'download_quality', 'downloaded_play_mode', 'download_metadata', 'cache_next_episode', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'app_updates_enabled'];
+      const editable = ['root', 'name_format', 'download_quality', 'downloaded_play_mode', 'delete_episodes_after_merge', 'download_metadata', 'cache_next_episode', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'app_updates_enabled'];
       const submitted = {};
       for (const key of editable) {
         if (!Object.hasOwn(next, key)) continue;
@@ -414,6 +414,8 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           <p className="settings-hint">{t("文件将保存到 ")}<code>{t("下载目录/红果短剧/剧名/")}</code>{t(" 下")}</p>
           <label className="proxy-switch-row"><input type="checkbox" aria-label={t("普通下载保存整剧资料")} checked={settings.download_metadata === true}
             onChange={event => update('download_metadata', event.target.checked)} /><span className="proxy-switch-text">{t("普通下载保存整剧资料")}<em>{t("自动随视频保存封面、简介和 tvshow.nfo，不生成分集 NFO。可将下载目录设为已挂载的 NAS，程序会自动建剧名文件夹，无需再使用“下载到 NAS”。普通下载仍遵循看完自动删除设置。")}</em></span></label>
+          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("合并完成后删除分集文件")} checked={settings.delete_episodes_after_merge === true}
+            onChange={event => update('delete_episodes_after_merge', event.target.checked)} /><span className="proxy-switch-text">{t("合并完成后删除分集文件")}<em>{t("默认关闭（保留分集文件）。勾选并保存后，整剧合并为单个视频并校验通过时会自动删除原分集文件及记录以节省空间。")}</em></span></label>
         </div>
 
         <div className="settings-group">

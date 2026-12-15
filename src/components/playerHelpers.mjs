@@ -13,7 +13,7 @@ export const PREFETCH_RETRY_MS = 15 * 1000;
 // 播放期间最多预取后续两集；跳到更远时再按新位置补齐。
 export const PREFETCH_AHEAD = 2;
 
-export const AUTO_ONLINE_QUALITIES = ['1080p', '720p', 'auto'];
+export const AUTO_ONLINE_QUALITIES = ['auto'];
 
 export const playbackQualities = (quality, seriesId) => quality === 'auto' && !/^(xifan|hema|reelshort|dramabox|custom):/.test(seriesId)
   ? AUTO_ONLINE_QUALITIES

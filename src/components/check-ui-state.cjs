@@ -1553,7 +1553,7 @@ async function mount(file, api, props = {}, storage = null) {
     await ui.flush(); const locked = ui.find(n => n.props['aria-label'] === '第 2 集'); assert.equal(locked.props.disabled, true);
     locked.props.onClick(); await ui.flush(); assert.equal(requested.length, 1, 'handler must also guard locked');
     ui.find(n => n.type === 'video').props.onEnded(); await ui.flush(); assert.equal(requested.at(-1).vidIndex, 3);
-    await ui.button('下载并合并导出全集').props.onClick(); assert.deepEqual(submitted.episodes.map(e => e.vid_index), [1, 3]); assert.equal(submitted.autoMerge, true); ui.unmount();
+    await ui.button('下载全集').props.onClick(); assert.deepEqual(submitted.episodes.map(e => e.vid_index), [1, 3]); assert.equal(submitted.autoMerge, false); ui.unmount();
   });
   await test('xifan merge progress retains completed episode count', async () => {
     let update;

@@ -262,6 +262,12 @@ function DownloadManager({ onNavigate, active = true }) {
       group.merges.sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
       const latestMerge = group.merges[0] || null;
       const total = group.tasks.length;
+      const seriesTotal = group.tasks.reduce((max, task) => Math.max(
+        max,
+        Number(task.seriesTotalEpisodes) || 0,
+        Number(task.batchInfo?.totalCount) || 0,
+      ), 0);
+      const expectedTotal = Math.max(total, seriesTotal);
       let completed = 0, downloading = 0, pending = 0, failed = 0, stopped = 0, waitingRetry = 0, progressSum = 0;
       for (const task of group.tasks) {
         if (task.status === 'completed') { completed++; progressSum += 100; }
@@ -271,6 +277,9 @@ function DownloadManager({ onNavigate, active = true }) {
         else if (task.status === 'failed') { failed++; }
         else if (task.status === 'stopped') { stopped++; }
       }
+      const allWatchOnly = group.tasks.length > 0 && group.tasks.every(task => String(task.batchId || '').startsWith('watch_'));
+      const hasKnownFullTotal = seriesTotal > 0 || (!allWatchOnly && total > 0);
+      const isFullSeriesDownloaded = hasKnownFullTotal && expectedTotal > 0 && completed >= expectedTotal && downloading === 0 && pending === 0 && failed === 0 && stopped === 0 && waitingRetry === 0;
       const overallPct = total > 0 ? Math.round(progressSum / total) : (latestMerge?.status === 'completed' ? 100 : (latestMerge?.progress || 0));
       let status = 'completed';
       let statusLabel = '已完成';
@@ -295,15 +304,20 @@ function DownloadManager({ onNavigate, active = true }) {
       } else if (latestMerge?.status === 'failed') {
         status = 'failed';
         statusLabel = '合并失败';
+      } else if (isFullSeriesDownloaded) {
+        status = 'completed';
+        statusLabel = '全集已下载';
       } else if (total > 0 && completed === total) {
         status = 'completed';
-        statusLabel = '分集已下载';
+        statusLabel = '部分已下载';
       }
       const rank = GROUP_RANK[status] ?? 99;
       return {
         ...group,
         latestMerge,
         total,
+        expectedTotal,
+        isFullSeriesDownloaded,
         completed,
         downloading,
         pending,
@@ -446,7 +460,7 @@ function DownloadManager({ onNavigate, active = true }) {
     if (mergingId) return;
     setMergingId(group.seriesId);
     try {
-      const res = await window.electronAPI.mergeSeries(group.seriesId, '', { compatible: false, deleteSources: true, autoMerge: true });
+      const res = await window.electronAPI.mergeSeries(group.seriesId, '', { compatible: false, notify: true });
       if (!res?.success) throw new Error(res?.error || '启动合并失败');
       showToast(`已开始合并《${group.title}》全部 ${res.count} 集`);
       await loadMergeTasks();
@@ -658,7 +672,7 @@ function DownloadManager({ onNavigate, active = true }) {
             <span className="dm-queue-pulse" />{t("正在下载 ")}<b>{t(queue.active)}</b> / {t(queue.maxConcurrent)}
             {queue.queued > 0 ? <>{t(" · 队列等待 ")}<b>{t(queue.queued)}</b></> : null}
           </span>
-          <span className="dm-queue-hint">{t("按剧集自动以最高画质下载，全部集数完成后自动合并为单个文件并发送通知")}</span>
+          <span className="dm-queue-hint">{t("按剧集以所选清晰度下载，全部集数完成后可点击按钮合并为单个文件")}</span>
         </div>
       )}
 
@@ -673,7 +687,7 @@ function DownloadManager({ onNavigate, active = true }) {
         <div className="dm-empty">
           <Download size={40} />
           <p>{t("暂无下载任务")}</p>
-          <p className="dm-empty-sub">{t("在发现短剧、热播推荐或搜索页面点击任意短剧的「下载」按钮，即自动按最高画质下载整部剧并合并成单个文件。")}</p>
+          <p className="dm-empty-sub">{t("在发现短剧、热播推荐或搜索页面点击任意短剧的「下载」按钮，即可下载整部剧，完成后可手动合并为单个文件。")}</p>
           {onNavigate && <button className="btn btn-primary" onClick={() => onNavigate('download')}>{t("去搜索短剧")}</button>}
         </div>
       ) : (
@@ -684,7 +698,8 @@ function DownloadManager({ onNavigate, active = true }) {
             const pausedIds = group.tasks.filter(isPausedTask).map(item => item.id);
             const failedIds = group.tasks.filter(isFailedTask).map(item => item.id);
             const hasActive = group.downloading > 0 || group.pending > 0 || group.waitingRetry > 0;
-            const canManualMerge = group.total > 0 && group.completed === group.total && (!merge || merge.status === 'failed' || merge.status === 'stopped');
+            const hasMergedFile = merge?.status === 'completed' && !!merge.output;
+            const canManualMerge = group.isFullSeriesDownloaded && (!merge || merge.status === 'failed' || merge.status === 'stopped');
             const currentDownloading = group.tasks.find(item => item.status === 'downloading');
             let downloadElapsed = null;
             let downloadEta = null;
@@ -719,7 +734,7 @@ function DownloadManager({ onNavigate, active = true }) {
 
                     <div className="dm-group-summary">
                       {group.total > 0 && (
-                        <span>{t("分集进度：")}{group.completed} / {group.total}{t(" 集")}</span>
+                        <span>{t("分集进度：")}{group.completed} / {group.expectedTotal || group.total}{t(" 集")}</span>
                       )}
                       {currentDownloading && (
                         <span>
@@ -787,7 +802,7 @@ function DownloadManager({ onNavigate, active = true }) {
                         <Layers size={14} />{t(mergingId === group.seriesId ? '合并中…' : '合并为单文件')}
                       </button>
                     )}
-                    {(merge?.status === 'completed' || group.completed > 0) && (
+                    {hasMergedFile ? (
                       <>
                         <button
                           className="btn btn-primary btn-sm"
@@ -805,7 +820,15 @@ function DownloadManager({ onNavigate, active = true }) {
                           {t(playMode === 'builtin' ? '系统播放' : '内置播放')}
                         </button>
                       </>
-                    )}
+                    ) : group.completed > 0 ? (
+                      <button
+                        className="btn btn-outline btn-sm"
+                        title={t('使用内置播放器播放（合并为单文件后可使用系统默认播放器播放）')}
+                        onClick={() => playGroup(group, 'builtin')}
+                      >
+                        <Film size={14} />{t('内置播放')}
+                      </button>
+                    ) : null}
                     {(merge?.status === 'completed' || group.completed > 0) && (
                       <button className="icon-btn" title={t("打开所在文件夹")} onClick={() => openGroupFolder(group)}>
                         <Folder size={16} />

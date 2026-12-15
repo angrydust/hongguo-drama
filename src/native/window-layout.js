@@ -55,6 +55,7 @@ function restoreMainWindowBounds(store, screen) {
       x: saved.bounds.x, y: saved.bounds.y,
     });
     return { layout, ...bounds,
+      maximized: saved.maximized === true,
       minWidth: Math.min(layout === 'portrait' ? 420 : 900, bounds.width),
       minHeight: Math.min(layout === 'portrait' ? 560 : 620, bounds.height),
     };
@@ -68,8 +69,10 @@ function rememberMainWindowBounds(win, { store, screen, isNormal, getLayout }) {
   const capture = () => {
     if (win.isDestroyed() || enteringFullScreen || !isNormal()
       || win.isFullScreen?.() || win.isMinimized?.() || win.isVisible?.() === false) return;
-    // macOS emits intermediate resize events before maximize; its final normal bounds undo those frames.
-    const bounds = win.isMaximized?.() ? win.getNormalBounds?.() : win.getBounds?.();
+    const maximized = win.isMaximized?.() === true;
+    // macOS emits intermediate resize events before maximize; keep normal bounds for unmaximize while remembering maximized state.
+    const rawBounds = maximized ? (win.getNormalBounds?.() || lastNormal?.bounds || win.getBounds?.()) : win.getBounds?.();
+    const bounds = validBounds(rawBounds) ? rawBounds : lastNormal?.bounds;
     if (!validBounds(bounds)) return;
     const display = screen.getDisplayMatching(bounds);
     if (!Number.isSafeInteger(display.id)) return;
@@ -77,6 +80,7 @@ function rememberMainWindowBounds(win, { store, screen, isNormal, getLayout }) {
       bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
       displayId: display.id,
       layout: getLayout?.() || 'landscape',
+      maximized,
     };
   };
   const persist = () => {
@@ -94,20 +98,25 @@ function rememberMainWindowBounds(win, { store, screen, isNormal, getLayout }) {
       persistTimer = null;
       capture();
       persist();
-    }, 500);
+    }, 300);
   };
-  capture();
-  win.on('move', () => { capture(); schedulePersist(); });
-  win.on('resize', () => { capture(); schedulePersist(); });
-  win.on('maximize', () => { capture(); schedulePersist(); });
-  win.on('will-enter-full-screen', () => { capture(); enteringFullScreen = true; });
-  win.on('leave-full-screen', () => { enteringFullScreen = false; capture(); schedulePersist(); });
-  win.on('close', () => {
+  const flush = () => {
     clearTimeout(persistTimer);
     persistTimer = null;
     capture();
     persist();
-  });
+  };
+  capture();
+  win.on('move', () => { capture(); schedulePersist(); });
+  win.on('moved', () => { capture(); schedulePersist(); });
+  win.on('resize', () => { capture(); schedulePersist(); });
+  win.on('resized', () => { capture(); schedulePersist(); });
+  win.on('maximize', () => { capture(); schedulePersist(); });
+  win.on('unmaximize', () => { capture(); schedulePersist(); });
+  win.on('will-enter-full-screen', () => { capture(); enteringFullScreen = true; });
+  win.on('leave-full-screen', () => { enteringFullScreen = false; capture(); schedulePersist(); });
+  win.on('close', flush);
+  return flush;
 }
 
 module.exports = { fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds };

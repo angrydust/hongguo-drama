@@ -220,7 +220,7 @@ function clearOnlineCache() {
 
 
 function disposeOnlineDisk(entry) {
-  if (!entry?.disk || entry.disk.readers || [...onlineCache.values()].some(e => e.disk === entry.disk)
+  if (!entry?.disk || entry.disk.persistent || !entry.disk.directory || entry.disk.readers || [...onlineCache.values()].some(e => e.disk === entry.disk)
     || [...onlineSessions.values()].some(s => s.entry?.disk === entry.disk)) return;
   try { fs.rmSync(entry.disk.directory, { recursive:true, force:true }); } catch (_) {}
 }
@@ -268,8 +268,9 @@ function getDefaultSettings() {
     name_format: '剧名 集数',
     max_concurrent: 20,
     ui_zoom: 1,
-    download_quality: '1080p',
+    download_quality: 'auto',
     downloaded_play_mode: 'browser',
+    delete_episodes_after_merge: false,
     download_metadata: false,
     custom_sources: [],
     playback_source_order: ['openhongguo', 'sdk', 'app', 'web'],
@@ -989,9 +990,44 @@ async function verifyDownloadQuality(file, quality, existing = false, verifyDeco
   return `${Math.min(info.w, info.h)}p`;
 }
 
-async function publishDownloadFile(temporary, destination) {
+async function probeExistingResolution(file) {
+  try {
+    const ffprobe = resolveFfmpeg('ffprobe');
+    if (!ffprobe || !file || !fs.existsSync(file)) return 0;
+    const info = await probeVideoInfo(ffprobe, file, undefined, true);
+    if (!info || !(info.w > 0) || !(info.h > 0) || !(info.duration > 0)) return 0;
+    return Math.min(info.w, info.h);
+  } catch {
+    return 0;
+  }
+}
+
+function qualityTargetPixels(quality) {
+  const q = normalizeDownloadQuality(quality);
+  if (q === 'auto') return 0;
+  return Number.parseInt(q, 10) || 0;
+}
+
+async function publishDownloadFile(temporary, destination, options = {}) {
+  const existingLowerPixels = Number(options?.existingLowerPixels) || 0;
+  if (existingLowerPixels > 0) {
+    const newPixels = Number.parseInt(options?.actualQuality, 10) || 0;
+    if (newPixels > existingLowerPixels) {
+      const staged = `${destination}.upgrade-${process.pid}-${Date.now()}.tmp`;
+      try {
+        await fsp.copyFile(temporary, staged, fs.constants.COPYFILE_EXCL);
+        await fsp.rename(staged, destination);
+        return true;
+      } catch (err) {
+        await fsp.unlink(staged).catch(() => {});
+        throw err;
+      }
+    }
+    return false;
+  }
   // A hard link would change the final file's ctime when deferred temporary cleanup runs.
   await fsp.copyFile(temporary, destination, fs.constants.COPYFILE_EXCL);
+  return true;
 }
 
 async function completeNasExports(task) {
@@ -1073,20 +1109,30 @@ async function executeHongguoDownload(task) {
     const checkedPlayInfo = /^(xifan|hema|reelshort|dramabox|custom):/.test(String(vid))
       ? await hongguo.fetchPlayUrlSingle(vid, hongguoInfo?.series_id, { quality }) : null;
     if (checkedPlayInfo && !checkedPlayInfo.url) throw new Error(checkedPlayInfo.error || '来源未开放该集');
-    // Existing complete files need no additional media transfer.
+    // Existing complete files need no additional media transfer, unless a higher quality upgrade is requested.
     source.token.throwIfRequested();
+    let existingLowerPixels = 0;
     if (fs.existsSync(finalPath)) {
-      if (!hasCompleteTaskFile(task)) throw new Error('已有本地文件不完整或路径冲突，文件已保留，请先自行检查或移除');
-      task.actualQuality = await verifyDownloadQuality(finalPath, quality, true);
-      source.token.throwIfRequested();
-      await completeNasExports(task);
-      source.token.throwIfRequested();
-      task.fileIdentity = readFileIdentity(finalPath);
-      task.status = 'completed'; task.progress = 100; task.endTime = Date.now();
-      delete task.sourceRetries; delete task.sourceRetryLimit;
-      saveDownloadTasks(); sendToRenderer('download-completed', { id, path: finalPath });
-      maybeTriggerAutoMerge(task.hongguoInfo?.series_id);
-      return;
+      const targetPixels = qualityTargetPixels(quality);
+      if (task.allowHigherQualityOverwrite === true && targetPixels > 0) {
+        const localPixels = await probeExistingResolution(finalPath);
+        if (localPixels > 0 && localPixels < targetPixels) {
+          existingLowerPixels = localPixels;
+        }
+      }
+      if (!existingLowerPixels) {
+        if (!hasCompleteTaskFile(task)) throw new Error('已有本地文件不完整或路径冲突，文件已保留，请先自行检查或移除');
+        task.actualQuality = await verifyDownloadQuality(finalPath, quality, true);
+        source.token.throwIfRequested();
+        await completeNasExports(task);
+        source.token.throwIfRequested();
+        task.fileIdentity = readFileIdentity(finalPath);
+        task.status = 'completed'; task.progress = 100; task.endTime = Date.now();
+        delete task.sourceRetries; delete task.sourceRetryLimit;
+        saveDownloadTasks(); sendToRenderer('download-completed', { id, path: finalPath });
+        maybeTriggerAutoMerge(task.hongguoInfo?.series_id);
+        return;
+      }
     }
     temporary = await createDownloadTemporary(downloadDir, { owner:downloadTemporaryOwner(task), onChange:record => {
       if (!downloadTasks.includes(task) || task.temporaryDownloads != null && !Array.isArray(task.temporaryDownloads)) throw new Error('任务记录已变化，已保留文件和记录，请重试');
@@ -1127,7 +1173,7 @@ async function executeHongguoDownload(task) {
         await temporary.checkInput();
         source.token.throwIfRequested();
         checkCustomAccess(vid);
-        await publishDownloadFile(tmpPath, finalPath);
+        await publishDownloadFile(tmpPath, finalPath, { existingLowerPixels, actualQuality: task.actualQuality });
         task.receivedBytes = task.totalBytes = cached.size;
         cached.lastUsed = Date.now();
         return true;
@@ -1192,7 +1238,7 @@ async function executeHongguoDownload(task) {
         task.actualQuality = await verifyReceived(tmpPath, playInfo.duration);
         await temporary.checkInput();
         source.token.throwIfRequested(); checkCustomAccess(vid);
-        await publishDownloadFile(tmpPath,finalPath);
+        await publishDownloadFile(tmpPath, finalPath, { existingLowerPixels, actualQuality: task.actualQuality });
         return;
       }
       const response = await requestMedia(playInfo, { cancelToken: source.token });
@@ -1239,7 +1285,7 @@ async function executeHongguoDownload(task) {
           task.actualQuality = await verifyReceived(decodedPath, playInfo.duration);
           await temporary.checkOutput();
           source.token.throwIfRequested();
-          await publishDownloadFile(decodedPath, finalPath);
+          await publishDownloadFile(decodedPath, finalPath, { existingLowerPixels, actualQuality: task.actualQuality });
         } catch (error) {
           await temporary.removeOutput().catch(() => {});
           throw error;
@@ -1255,7 +1301,7 @@ async function executeHongguoDownload(task) {
           task.actualQuality = await verifyReceived(decodedPath, playInfo.duration);
           await temporary.checkOutput();
           source.token.throwIfRequested();
-          await publishDownloadFile(decodedPath, finalPath);
+          await publishDownloadFile(decodedPath, finalPath, { existingLowerPixels, actualQuality: task.actualQuality });
         }
         catch (error) {
           await temporary.removeOutput().catch(() => {});
@@ -1265,7 +1311,7 @@ async function executeHongguoDownload(task) {
         task.actualQuality = await verifyReceived(tmpPath, playInfo.duration);
         await temporary.checkInput();
         source.token.throwIfRequested();
-        await publishDownloadFile(tmpPath, finalPath);
+        await publishDownloadFile(tmpPath, finalPath, { existingLowerPixels, actualQuality: task.actualQuality });
       }
     });
     task.published = true;
@@ -3537,7 +3583,8 @@ function drainAutoMergeQueue() {
   while (autoMergeQueue.length > 0) {
     const nextSid = autoMergeQueue.shift();
     if (!nextSid) continue;
-    startMergeSeries(nextSid, '', { compatible: false, deleteSources: true, autoMerge: true }).then((result) => {
+    const deleteSources = getCurrentSettings().delete_episodes_after_merge === true;
+    startMergeSeries(nextSid, '', { compatible: false, deleteSources, autoMerge: true }).then((result) => {
       if (!result?.success) {
         const entry = seriesRegistry.find(s => String(s.series_id) === nextSid);
         const title = entry?.series_title || downloadTasks.find(t => String(t.hongguoInfo?.series_id) === nextSid)?.hongguoInfo?.series_title || '未命名短剧';
@@ -3585,8 +3632,17 @@ async function startMergeSeries(seriesId, outputName, options = {}) {
     const seriesCover = entry?.cover || downloadTasks.find(t => String(t.hongguoInfo?.series_id) === sid && t.videoInfo?.cover)?.videoInfo?.cover || '';
     const { dir, ordered } = collectSeriesEpisodeFiles(sid, seriesTitle);
     if (!ordered.length) return { success: false, error: '该剧还没有已下载完成的分集' };
+    const expectedTotal = Array.isArray(entry?.episodes) && entry.episodes.length > 0
+      ? entry.episodes.filter(ep => ep && !ep.locked).length
+      : (Number(entry?.total_episodes) || 0);
+    if (expectedTotal > 0 && ordered.length < expectedTotal) {
+      return { success: false, error: `该剧尚未下载完整（已下载 ${ordered.length}/${expectedTotal} 集），请先下载完整部剧再合并` };
+    }
+    const deleteSources = typeof options?.deleteSources === 'boolean'
+      ? options.deleteSources
+      : (getCurrentSettings().delete_episodes_after_merge === true);
     const mergedPaths = new Set(ordered.map(episode => episode.path));
-    const sourceTaskIds = options?.deleteSources === true
+    const sourceTaskIds = deleteSources
       ? downloadTasks.filter(task => task.status === 'completed' && mergedPaths.has(task.savePath)).map(task => task.id)
       : [];
     const ffmpegPath = resolveFfmpeg('ffmpeg'), ffprobePath = resolveFfmpeg('ffprobe');
@@ -3639,7 +3695,7 @@ async function startMergeSeries(seriesId, outputName, options = {}) {
     const totalBytes = ordered.reduce((sum, e) => sum + fs.statSync(e.path).size, 0);
     const id = 'merge_' + randomUUID();
     const task = { id, seriesId: sid, seriesTitle, cover: seriesCover, output, outputName: path.basename(output), total: ordered.length,
-      deleteSourcesAfterMerge: options?.deleteSources === true,
+      deleteSourcesAfterMerge: deleteSources,
       autoMerge: options?.autoMerge === true,
       done: 0, checked: 0, progress: 0, status: 'running', stage: 'checking', stageText: '检查分集', totalBytes,
       totalDuration: 0, codecWarning: '', error: '', startTime: Date.now(), elapsedSeconds: 0, speed: 0, etaSeconds: null };
@@ -3663,7 +3719,7 @@ async function startMergeSeries(seriesId, outputName, options = {}) {
           }
           task.verified = '合并输出时长与轨道校验通过';
           task.fileIdentity = readFileIdentity(output);
-          if (options?.deleteSources === true) {
+          if (deleteSources) {
             const cleanup = await deleteTaskRecords(sourceTaskIds.filter(taskId => {
               const source = downloadTasks.find(item => item.id === taskId);
               return source?.status === 'completed' && mergedPaths.has(source.savePath);
@@ -3689,10 +3745,10 @@ async function startMergeSeries(seriesId, outputName, options = {}) {
           id, path: output, error: task.error, verified: task.verified, storageWarning: task.storageWarning,
           cleanedCount: task.cleanedCount || 0, cleanedBytes: task.cleanedBytes || 0, cleanupWarning: task.cleanupWarning || '',
         });
-        if (options?.autoMerge === true && !task.cancelled) {
+        if ((options?.autoMerge === true || options?.notify === true) && !task.cancelled) {
           if (task.status === 'completed') {
             sendWorkflowNotification({
-              title: `《${seriesTitle}》下载并合并完成`,
+              title: `《${seriesTitle}》合并完成`,
               body: `共 ${task.total} 集已合并为单个文件：${task.outputName}`,
               success: true,
               seriesId: sid,
@@ -3848,10 +3904,6 @@ ipcMain.handle('save-playback-position', async (event, seriesId, vidIndex, curre
         map[sid] = watchHistory.recordPlayback(map[sid], series, Number(vidIndex), Number(currentTime), Date.now(), metadata);
       });
     }
-    if (metadata?.syncId && watchHistory.sourceOf(sid) === 'hongguo') {
-      accountController.reportProgress(metadata.syncId, series, Number(vidIndex), Number(currentTime), metadata.duration)
-        ?.catch(() => console.warn('[Account] 待同步进度保存失败'));
-    }
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };
@@ -3860,8 +3912,6 @@ ipcMain.handle('save-playback-position', async (event, seriesId, vidIndex, curre
 
 ipcMain.handle('get-playback-position', async (event, seriesId) => {
   const sid = String(seriesId);
-  const accountResume = accountController.takeResumePosition(sid);
-  if (accountResume) return accountResume;
   const map = store.getPlayback() || {};
   return map[sid] || null;
 });
@@ -4114,13 +4164,13 @@ function diskMediaResponse(request,entry,session) {
   if (range) headers['Content-Range'] = `bytes ${start}-${end}/${entry.size}`;
   if (request.method === 'HEAD') return new Response(null,{status:range?206:200,headers});
   const reader = fs.createReadStream(entry.filePath,{start,end}), controller = new AbortController();
-  entry.disk.readers = (entry.disk.readers || 0) + 1;
+  if (entry.disk) entry.disk.readers = (entry.disk.readers || 0) + 1;
   const abort = () => controller.abort();
   controller.signal.addEventListener('abort',() => reader.destroy());
   session.requests.add(controller); request.signal.addEventListener('abort',abort,{once:true});
   reader.once('close',() => {
     session.requests.delete(controller); request.signal.removeEventListener('abort',abort);
-    entry.disk.readers--; disposeOnlineDisk(entry);
+    if (entry.disk) { entry.disk.readers--; disposeOnlineDisk(entry); }
   });
   trackOnlineWork(controller, new Promise(resolve => reader.once('close', resolve)));
   if (request.signal.aborted) abort();
@@ -4536,6 +4586,159 @@ async function prepareHlsEntry(playInfo,entry,signal,onProgress) {
   } catch (error) { disposeOnlineDisk(entry); throw error; }
 }
 
+async function persistOnlinePlayedEpisode(entry) {
+  try {
+    if (!entry || !entry.complete || !entry.vid || !entry.seriesId || !(entry.vidIndex > 0)) return;
+    const vid = String(entry.vid);
+    const sid = String(entry.seriesId);
+    const existing = downloadTasks.find(t => String(t.hongguoInfo?.vid) === vid);
+    if (existing && existing.status === 'completed' && hasCompleteTaskFile(existing)) return;
+    if (existing && ['pending', 'downloading'].includes(existing.status)) return;
+    const settings = getCurrentSettings();
+    const root = (settings.root && String(settings.root).trim()) ? String(settings.root).trim() : app.getPath('downloads');
+    const series = seriesRegistry.find(item => String(item.series_id) === sid);
+    const ep = series?.episodes?.find(item => String(item.vid) === vid || Number(item.vid_index) === Number(entry.vidIndex));
+    const seriesTitle = sanitizeFolderName(series?.series_title || '') || '红果短剧';
+    const downloadDir = seriesDownloadDir(root, sid, seriesTitle);
+    fs.mkdirSync(downloadDir, { recursive: true });
+    const epObj = ep || { vid, vid_index: Number(entry.vidIndex), title: '' };
+    const filename = uniqueEpisodeFilename(settings, seriesTitle, epObj);
+    const finalPath = path.join(downloadDir, filename);
+    if (!fs.existsSync(finalPath)) {
+      const tmp = `${finalPath}.watch-${process.pid}-${Date.now()}.tmp`;
+      try {
+        if (Buffer.isBuffer(entry.buffer) && entry.buffer.length > 0) {
+          await fsp.writeFile(tmp, entry.buffer);
+        } else if (entry.filePath && fs.existsSync(entry.filePath)) {
+          await fsp.copyFile(entry.filePath, tmp);
+        } else {
+          return;
+        }
+        await fsp.rename(tmp, finalPath);
+      } catch (err) {
+        await fsp.unlink(tmp).catch(() => {});
+        throw err;
+      }
+    }
+    const stat = fs.statSync(finalPath);
+    if (!(stat.size > 0)) return;
+    const epIndexStr = String(entry.vidIndex).padStart(3, '0');
+    const fileIdentity = readFileIdentity(finalPath);
+    const directoryIdentity = readDirectoryIdentity(downloadDir);
+    if (existing) {
+      Object.assign(existing, {
+        savePath: finalPath,
+        customDir: downloadDir,
+        filename,
+        directoryIdentity,
+        fileIdentity,
+        status: 'completed',
+        progress: 100,
+        receivedBytes: stat.size,
+        totalBytes: stat.size,
+        endTime: Date.now(),
+      });
+      delete existing.error;
+    } else {
+      const task = {
+        id: randomUUID(),
+        batchId: 'watch_' + sid,
+        batchInfo: {
+          batchId: 'watch_' + sid,
+          platform: 'hongguo',
+          nickname: `《${seriesTitle}》`,
+          avatar: series?.cover || ep?.cover || '',
+          totalCount: (Array.isArray(series?.episodes) && series.episodes.length > 0
+            ? series.episodes.filter(item => item && !item.locked).length
+            : Number(series?.total_episodes)) || 0,
+          createTime: Date.now(),
+        },
+        savePath: finalPath,
+        customDir: downloadDir,
+        title: `《${seriesTitle}》第${epIndexStr}集${ep?.title ? ' ' + ep.title : ''}`,
+        filename,
+        platform: 'hongguo',
+        type: 'hongguo',
+        downloadQuality: normalizeDownloadQuality(entry.quality || settings.download_quality),
+        directoryIdentity,
+        fileIdentity,
+        status: 'completed',
+        progress: 100,
+        receivedBytes: stat.size,
+        totalBytes: stat.size,
+        startTime: Date.now(),
+        endTime: Date.now(),
+        videoInfo: {
+          author: seriesTitle,
+          title: `《${seriesTitle}》第${epIndexStr}集`,
+          cover: ep?.cover || series?.cover || '',
+          aweme_id: vid,
+        },
+        hongguoInfo: {
+          vid,
+          series_id: sid,
+          series_title: seriesTitle,
+          vid_index: Number(entry.vidIndex),
+          ep_title: ep?.title || '',
+          content_type: ep?.content_type || '',
+          web_available: ep?.web_available ?? null,
+        },
+      };
+      downloadTasks.unshift(task);
+      sendToRenderer('download-task-added', task);
+    }
+    saveDownloadTasks();
+    invalidateSeriesProgress(sid);
+  } catch (err) {
+    console.warn('[OnlinePlay] 持久化观看分集失败:', err?.message || err);
+  }
+}
+
+function findExistingLocalEpisodeFile(vid, seriesId, vidIndex) {
+  const sourceVid = String(vid || '');
+  const sid = String(seriesId || '');
+  const idx = Number(vidIndex) || 0;
+  const checkFile = (filePath) => {
+    if (!filePath || typeof filePath !== 'string') return null;
+    try {
+      const stat = fs.statSync(filePath);
+      if (stat.isFile() && stat.size > 0) return { filePath, size: stat.size };
+    } catch (_) {}
+    return null;
+  };
+  for (const task of downloadTasks) {
+    if (task.status !== 'completed' || !task.savePath) continue;
+    const matchVid = sourceVid && String(task.hongguoInfo?.vid || '') === sourceVid;
+    const matchSidIdx = sid && idx > 0 && String(task.hongguoInfo?.series_id || '') === sid && Number(task.hongguoInfo?.vid_index) === idx;
+    if (!matchVid && !matchSidIdx) continue;
+    const hit = checkFile(task.savePath);
+    if (hit) return hit;
+  }
+  if (sid && idx > 0) {
+    const series = seriesRegistry.find(item => String(item.series_id) === sid);
+    const seriesTitle = sanitizeFolderName(series?.series_title || '') || '';
+    try {
+      const { ordered } = collectSeriesEpisodeFiles(sid, seriesTitle);
+      const matched = ordered.find(ep => Number(ep.vid_index) === idx);
+      if (matched?.path) {
+        const hit = checkFile(matched.path);
+        if (hit) return hit;
+      }
+    } catch (_) {}
+    try {
+      const settings = getCurrentSettings();
+      const root = (settings.root && String(settings.root).trim()) ? String(settings.root).trim() : app.getPath('downloads');
+      const titleForDir = seriesTitle || '红果短剧';
+      const downloadDir = seriesDownloadDir(root, sid, titleForDir);
+      const ep = series?.episodes?.find(item => String(item.vid) === sourceVid || Number(item.vid_index) === idx) || { vid: sourceVid, vid_index: idx, title: '' };
+      const filename = uniqueEpisodeFilename(settings, titleForDir, ep);
+      const hit = checkFile(path.join(downloadDir, filename));
+      if (hit) return hit;
+    } catch (_) {}
+  }
+  return null;
+}
+
 ipcMain.handle('prepare-online-play', async (event, payload) => {
   const { vid, seriesId, vidIndex, requestId, prefetch = false, force = false, allowLowerQuality = false, contentType = '' } = payload || {};
   if (!vid) return { success: false, error: '缺少 vid' };
@@ -4545,6 +4748,33 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
   const session = { vid: sourceVid, seriesId: String(seriesId || ''), vidIndex: Number(vidIndex), cacheKey: key, requestId, prefetch, requests: new Set(), entry: null };
   onlineSessions.set(streamId, session);
   try {
+    if (!force) {
+      const localHit = findExistingLocalEpisodeFile(sourceVid, seriesId, vidIndex);
+      if (localHit) {
+        session.entry = {
+          filePath: localHit.filePath,
+          size: localHit.size,
+          disk: { persistent: true, readers: 0 },
+          vid: sourceVid,
+          seriesId: String(seriesId || ''),
+          vidIndex: Number(vidIndex) || 0,
+          quality,
+          codec: '',
+          complete: true,
+          lastUsed: Date.now(),
+        };
+        return {
+          success: true,
+          url: `${STREAM_SCHEME}://play/${streamId}`,
+          streamId,
+          size: localHit.size,
+          cached: true,
+          streaming: false,
+          codec: '',
+          localFile: true,
+        };
+      }
+    }
     checkCustomAccess(sourceVid);
     const checkedPlayInfo = /^(xifan|hema|reelshort|dramabox|custom):/.test(sourceVid) ? await hongguo.fetchPlayUrlSingle(sourceVid, seriesId, { force, quality }) : null;
     if (!onlineSessions.has(streamId)) throw new Error('已取消播放');
@@ -4588,7 +4818,6 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
             content_type:contentType,sdkPriority:true,force,signal:controller.signal},async playInfo => {
             const entry = {quality,codec:playInfo.codec === 'bytevc2' ? 'h264' : playInfo.codec || '',size:0,lastUsed:Date.now(),seriesId:String(seriesId||''),vidIndex:Number(vidIndex)||0};
             if (needsMp4Remux(playInfo)) await prepareHlsEntry(playInfo,entry,controller.signal,received => progress(received,0));
-            else if (!prefetch && !playInfo.spadeA && !playInfo.contentKey && playInfo.codec !== 'bytevc2') return {...entry,playInfo};
             else {
               entry.buffer = await fetchDecryptedEpisodeOnce(sourceVid,progress,seriesId,playInfo,controller.signal);
               entry.size = entry.buffer.length;
@@ -4600,7 +4829,11 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
           prepared.lastUsed = Date.now();
           // Every waiter owns the finished file before eviction can remove its cache entry.
           for (const active of onlineSessions.values()) if (active.job === job) active.entry = {...prepared};
-          if (prepared.complete && onlinePreparing.get(key) === job) { onlineCache.set(key,prepared); trimOnlineCache(); }
+          if (prepared.complete && onlinePreparing.get(key) === job) {
+            onlineCache.set(key,prepared);
+            trimOnlineCache();
+            await persistOnlinePlayedEpisode(prepared);
+          }
           return prepared;
         })().finally(() => { if (onlinePreparing.get(key) === job) onlinePreparing.delete(key); }));
         onlinePreparing.set(key, job);
@@ -5306,7 +5539,7 @@ ipcMain.handle('decode-capability', async () => ({
  * 把若干集加入下载队列（批量下载与播放器「下载本集」共用）。
  * 返回新建的任务数。
  */
-async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality, nasDestination, autoMerge = false }) {
+async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality, nasDestination, autoMerge = false, allowHigherQualityOverwrite = false }) {
   if (!Array.isArray(episodes) || episodes.length === 0) return 0;
   const settings = getCurrentSettings();
   const publicEpisodeLimit = typeof seriesRegistry === 'undefined' ? null
@@ -5324,15 +5557,27 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
     throw new Error('剧集来源不匹配');
   }
 
-  // Validate duplicate quality before changing the queue or files. Never replace a user's file.
+  // Validate duplicate quality before changing the queue or files. Higher quality requests can upgrade lower-res files when enabled.
   const nasReady = new Set();
+  const upgradeVids = new Set();
+  const targetPixels = qualityTargetPixels(downloadQuality);
+  const upgradeTargetPixels = downloadQuality === 'auto' ? 1080 : targetPixels;
   for (const ep of episodes) {
     const dup = downloadTasks.find(t => String(t.hongguoInfo?.vid) === String(ep.vid));
     if (dup && ['pending', 'downloading'].includes(dup.status) && normalizeDownloadQuality(dup.downloadQuality) !== downloadQuality) {
       throw new Error('同一集已有其他清晰度的下载任务，请先停止该任务再重新选择');
     }
     if (dup?.status === 'completed' && hasCompleteTaskFile(dup)) {
-      dup.actualQuality = await verifyDownloadQuality(dup.savePath, downloadQuality, true);
+      if (allowHigherQualityOverwrite && !nasDestination && upgradeTargetPixels > 0) {
+        const localPixels = await probeExistingResolution(dup.savePath);
+        if (localPixels > 0 && localPixels < upgradeTargetPixels) {
+          upgradeVids.add(String(ep.vid));
+        } else {
+          dup.actualQuality = await verifyDownloadQuality(dup.savePath, downloadQuality, true);
+        }
+      } else {
+        dup.actualQuality = await verifyDownloadQuality(dup.savePath, downloadQuality, true);
+      }
     }
     if (nasDestination) {
       const finalPath = path.join(nasDestination.directory, nasEpisodeFilename(nasDestination, ep));
@@ -5414,8 +5659,9 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
         }
       }
       if (autoMerge) dup.autoMerge = true;
-      // 已停止或失败的重新入队
-      if (dup.status === 'stopped' || dup.status === 'failed' || (dup.status === 'completed' && !hasCompleteTaskFile(dup))) {
+      if (allowHigherQualityOverwrite) dup.allowHigherQualityOverwrite = true;
+      // 已停止、失败、文件缺失，或请求更高分辨率覆盖低分辨率文件时重新入队
+      if (dup.status === 'stopped' || dup.status === 'failed' || (dup.status === 'completed' && (!hasCompleteTaskFile(dup) || upgradeVids.has(String(ep.vid))))) {
         clearSourceRetry(dup);
         repairTaskDestination(dup);
         if (!nasDestination && !dup.nasDestination) {
@@ -5452,6 +5698,7 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
       platform: 'hongguo',
       type: 'hongguo',
       downloadQuality,
+      ...(allowHigherQualityOverwrite ? { allowHigherQualityOverwrite: true } : {}),
       ...(autoMerge ? { autoMerge: true } : {}),
       ...(metadataWarning ? { metadataWarning } : {}),
       ...(nasDestination ? { nasDestination } : {}),
@@ -5569,16 +5816,16 @@ ipcMain.handle('download-series-full', async (_event, payload = {}) => {
     if (!wanted.length) {
       return { success: false, error: '该剧暂无可下载的公开分集' };
     }
-    autoMergeSeries.add(sid);
+    const requestedQuality = normalizeDownloadQuality(payload?.quality ?? 'auto');
     const count = await enqueueEpisodes({
       seriesId: sid,
       seriesTitle: seriesTitle || '未命名短剧',
       episodes: wanted,
       cover,
-      quality: '1080p',
-      autoMerge: true,
+      quality: requestedQuality,
+      autoMerge: false,
+      allowHigherQualityOverwrite: true,
     });
-    maybeTriggerAutoMerge(sid);
     return { success: true, seriesId: sid, seriesTitle: seriesTitle || '未命名短剧', count, total: wanted.length };
   } catch (error) {
     console.error('[DownloadFull] 提交整剧下载失败:', error.message);
@@ -5590,14 +5837,11 @@ ipcMain.handle('download-series-full', async (_event, payload = {}) => {
 
 ipcMain.handle('hongguo-download-batch', async (event, payload) => {
   try {
-    const { seriesId, seriesTitle, episodes, quality, export: exportKinds, autoMerge = true } = payload || {};
+    const { seriesId, seriesTitle, episodes, quality, export: exportKinds } = payload || {};
     if (!Array.isArray(episodes) || episodes.length === 0) {
       return { success: false, error: '未选择集数' };
     }
-    const sid = String(seriesId || '');
-    if (autoMerge && sid) autoMergeSeries.add(sid);
-    const count = await enqueueEpisodes({ seriesId, seriesTitle, episodes, quality, autoMerge: !!autoMerge });
-    if (autoMerge && sid) maybeTriggerAutoMerge(sid);
+    const count = await enqueueEpisodes({ seriesId, seriesTitle, episodes, quality, autoMerge: false, allowHigherQualityOverwrite: true });
     const kinds = normalizeTextExportKinds(exportKinds);
     const exportRequested = /^\d{6,30}$/.test(String(seriesId)) && Object.values(kinds).some(Boolean);
     const requestId = typeof payload.requestId === 'string' && payload.requestId.length <= 128 && payload.requestId
@@ -5717,7 +5961,7 @@ accountController = createAccountController({
   ipcMain,
   app,
   session,
-  safeStorage,
+  safeStorage: null,
   BrowserWindow,
   createAccountService,
   safeMessage: accountSafeMessage,
@@ -5737,7 +5981,7 @@ ipcMain.handle('select-folder', async () => {
   return result.filePaths[0];
 });
 
-const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'download_quality', 'downloaded_play_mode', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
+const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'download_quality', 'downloaded_play_mode', 'delete_episodes_after_merge', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
 
 function normalizeTextExportKinds(value) {
   return { danmaku: value?.danmaku === true, comments: value?.comments === true, reviews: value?.reviews === true };
@@ -5849,12 +6093,28 @@ async function currentDownloadTaskView(verifyFiles = false) {
   const options = {
     xifanTitleConflict: info => episodeDisplayTitle(info.series_id, info.series_title, info.ep_title) !== info.ep_title,
   };
+  const seriesTotalMap = new Map();
+  for (const entry of seriesRegistry) {
+    const sid = String(entry?.series_id || '');
+    if (!sid) continue;
+    const total = Array.isArray(entry.episodes) && entry.episodes.length > 0
+      ? entry.episodes.filter(ep => ep && !ep.locked).length
+      : (Number(entry.total_episodes) || 0);
+    if (total > 0) seriesTotalMap.set(sid, total);
+  }
+  const attachSeriesTotal = (list) => list.map((item) => {
+    const sid = item?.hongguoInfo?.series_id != null ? String(item.hongguoInfo.series_id) : '';
+    const regTotal = sid ? (seriesTotalMap.get(sid) || 0) : 0;
+    const batchTotal = Number(item?.batchInfo?.totalCount) || 0;
+    const seriesTotalEpisodes = Math.max(regTotal, batchTotal);
+    return seriesTotalEpisodes > 0 ? { ...item, seriesTotalEpisodes } : item;
+  });
   if (!verifyFiles) {
-    return downloadTaskView(downloadTasks, {
+    return attachSeriesTotal(downloadTaskView(downloadTasks, {
       ...options,
       // Path conflicts are cheap and safe to detect here; full file identity checks run in the explicit verification pass.
       hasCompleteFile: (task, conflicts) => !conflicts.get(task.savePath)?.has(task),
-    });
+    }));
   }
   const conflicts = pathConflicts(downloadTasks);
   const checks = new Map();
@@ -5864,7 +6124,7 @@ async function currentDownloadTaskView(verifyFiles = false) {
     const checked = await Promise.all(batch.map(task => completeTaskFileForList(task, conflicts)));
     batch.forEach((task, index) => checks.set(task, checked[index]));
   }
-  return downloadTaskView(downloadTasks, { ...options, hasCompleteFile: task => !checks.get(task)?.error });
+  return attachSeriesTotal(downloadTaskView(downloadTasks, { ...options, hasCompleteFile: task => !checks.get(task)?.error }));
 }
 
 ipcMain.handle('get-download-tasks', (_event, options = {}) => currentDownloadTaskView(options?.verifyFiles !== false));
@@ -6749,8 +7009,9 @@ ipcMain.handle('set-window-layout', async (event, mode) => {
   }
   if (stealth.enabled) return { success: false, error: '请先退出隐身小窗' };
   if (layoutChanging) return { success: false, error: '窗口正在切换，请稍后重试' };
-  const targetMode = mode === 'immersive' ? 'landscape' : mode;
-  if (mode !== 'immersive' && targetMode === windowLayout) return { success: true, mode: targetMode };
+  if (mode === 'immersive') return { success: true, mode: windowLayout };
+  const targetMode = mode;
+  if (targetMode === windowLayout) return { success: true, mode: targetMode };
   layoutChanging = true;
   try {
     const win = mainWindow;
@@ -6786,7 +7047,7 @@ ipcMain.handle('set-window-layout', async (event, mode) => {
 // ===== 窗口创建 =====
 function createWindow() {
   const restoredWindow = restoreMainWindowBounds(store, screen);
-  const { layout: restoredLayout, ...restoredBounds } = restoredWindow;
+  const { layout: restoredLayout, maximized: restoredMaximized, ...restoredBounds } = restoredWindow;
   windowLayout = restoredLayout || 'landscape';
   const restoredPrev = ['x', 'y', 'width', 'height'].every(key => Number.isFinite(restoredBounds[key]))
     && restoredBounds.width > 0 && restoredBounds.height > 0;
@@ -6844,12 +7105,18 @@ function createWindow() {
     screen,
   });
   episodePanel.attach(mainWindow);
-  rememberMainWindowBounds(mainWindow, {
+  const flushWindowBounds = rememberMainWindowBounds(mainWindow, {
     store,
     screen,
     isNormal: () => !stealth.enabled && !layoutChanging && Date.now() >= layoutMemorySuppressedUntil,
     getLayout: () => windowLayout,
   });
+  if (restoredMaximized && !mainWindow.isDestroyed()) {
+    mainWindow.maximize();
+  }
+  const onBeforeQuitFlush = () => flushWindowBounds?.();
+  app.on('before-quit', onBeforeQuitFlush);
+  mainWindow.once('closed', () => app.removeListener('before-quit', onBeforeQuitFlush));
   mainWindow.webContents.once('did-finish-load', () => {
     if (storageError) sendToRenderer('storage-error', storageError);
   });

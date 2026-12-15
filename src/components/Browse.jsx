@@ -80,7 +80,7 @@ function Browse({ onNavigate, active = true }) {
   const [openingId, setOpeningId] = useState('');
   const [rangeInput, setRangeInput] = useState('');
   const [rangeError, setRangeError] = useState('');
-  const [downloadQuality, setDownloadQuality] = useState('1080p');
+  const [downloadQuality, setDownloadQuality] = useState('auto');
   const [selectedIdx, setSelectedIdx] = useState(new Set());
   const [submitting, setSubmitting] = useState(false);
   const detailRequest = useRef(0);
@@ -504,10 +504,10 @@ function Browse({ onNavigate, active = true }) {
         seriesTitle: detail.series_title,
         episodes: eps,
         quality: downloadQuality,
-        autoMerge: true,
+        autoMerge: false,
       });
       if (res && res.success) {
-        showToast(`《${detail.series_title}》整部剧（${eps.length} 集）已加入下载队列，完成后自动合并并删除分集`);
+        showToast(`《${detail.series_title}》整部剧（${eps.length} 集）已加入下载队列，完成后可在下载管理中手动合并`);
         if (request === detailRequest.current) {
           setDetail(null);
           if (onNavigate) onNavigate('manager');

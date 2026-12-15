@@ -185,7 +185,7 @@ function selectStreams(playback, quality, allowLowerQuality) {
     .filter(row => requested === 'auto' || allowLowerQuality || !target || row.pixels >= target)
     .sort((a, b) => {
       if (requested === 'auto') {
-        return a.codecRank - b.codecRank || b.pixels - a.pixels || (a.stream.hls ? 1 : 0) - (b.stream.hls ? 1 : 0);
+        return b.pixels - a.pixels || a.codecRank - b.codecRank || (a.stream.hls ? 1 : 0) - (b.stream.hls ? 1 : 0);
       }
       const aMeets = !target || a.pixels >= target;
       const bMeets = !target || b.pixels >= target;

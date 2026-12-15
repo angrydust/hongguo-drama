@@ -42,19 +42,8 @@ import {
   compatPrefetchKey,
 } from './playerHelpers.mjs';
 
-function requestMediaSync(media) {
-  if (!media?.online || media.syncId || !window.electronAPI?.setProgressSync
-      || typeof window.electronAPI.getAccountStatus !== 'function') return Promise.resolve(media?.syncId || '');
-  if (!media.syncPromise) {
-    media.syncPromise = window.electronAPI.getAccountStatus()
-      .then(result => {
-        media.syncId = result?.progress?.syncId || '';
-        return media.syncId;
-      })
-      .catch(() => '')
-      .finally(() => { media.syncPromise = null; });
-  }
-  return media.syncPromise;
+function requestMediaSync() {
+  return Promise.resolve('');
 }
 
 /**
@@ -591,9 +580,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
         : '本集未能加入下载，请点击“重试本集”或“下载本集”重新尝试');
       const settings = stateRef.current.qualityLoading ? await window.electronAPI.getSettings() : null;
       if (!isCurrentFallback(intent)) return;
-      let quality = stateRef.current.onlineQuality === 'compat' ? 'auto' : stateRef.current.onlineQuality !== 'auto' ? stateRef.current.onlineQuality : stateRef.current.qualityLoading
+      const quality = stateRef.current.onlineQuality === 'compat' ? 'auto' : stateRef.current.onlineQuality !== 'auto' ? stateRef.current.onlineQuality : stateRef.current.qualityLoading
         ? normalizeSavedDownloadQuality(settings?.download_quality) : stateRef.current.downloadQuality;
-      if (quality === 'auto' && stateRef.current.onlineQuality !== 'compat' && !/^(xifan|hema|reelshort|dramabox|custom):/.test(intent.seriesId)) quality = '1080p';
       fallbackAttemptRef.current = key;
       setPlaybackError(''); setWaitingFor(intent.vidIndex);
       // Enqueue validates quality and reuses an existing task; cancelling playback never stops that shared download.
@@ -1510,12 +1498,13 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     return () => { episodeNavigatorRef.current = null; };
   }, [episodeNavigatorRef, navigateEpisodeBy]);
 
-  // 只预取后续可在线播放、尚未锁定且没有本地文件的分集，最多两集。
+  // 只检查紧跟当前集后面的最多两集；已在本地的分集直接跳过，不向后顺延。
   const prefetchCandidates = useCallback((fromIndex, count = PREFETCH_AHEAD) => {
     const start = episodes.findIndex((episode) => episode.vid_index === fromIndex);
     if (start === -1) return [];
     const result = [];
-    for (let index = start + 1; index < episodes.length && result.length < count; index += 1) {
+    const end = Math.min(episodes.length, start + 1 + count);
+    for (let index = start + 1; index < end; index += 1) {
       const episode = episodes[index];
       if (episode?.locked || String(episode?.vid || '') === '' || usableLocal(episode, String(activeSeriesId))) continue;
       result.push(episode);
@@ -2089,11 +2078,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
           duration: e.duration || 0,
         })),
         quality: downloadQuality,
-        autoMerge: true,
+        autoMerge: false,
       });
       if (!mountedRef.current) return;
       if (res?.success) {
-        showToast(`已提交《${detail?.series_title || '当前短剧'}》全集（${playableEps.length} 集）下载，完成后将自动合并导出并删除分集`);
+        showToast(`已提交《${detail?.series_title || '当前短剧'}》全集（${playableEps.length} 集）下载，完成后可在下载管理中手动合并`);
       } else {
         showToast(res?.error || '提交下载失败');
       }
@@ -2764,10 +2753,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
             className="btn btn-primary"
             onClick={downloadAndMergeAll}
             disabled={qualityLoading || merging || !episodes.some((e) => !e.locked)}
-            title={t("按所选清晰度下载整部剧，全部完成后自动合并为单个 MP4 并删除分集")}
+            title={t("按所选清晰度下载整部剧，完成后可在下载管理中手动合并为单个 MP4")}
           >
             <Layers size={15} />
-            {t(merging ? '提交中...' : '下载并合并导出全集')}
+            {t(merging ? '提交中...' : '下载全集')}
           </button>
         </div>
       </div>

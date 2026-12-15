@@ -895,11 +895,11 @@ function parseModelVideo(vm) {
     if (['h265', 'h265_hvc1', 'hevc', 'hvc1', 'hev1', 'bytevc1'].includes(codec)) return 1;
     return 2;
   };
-  // 比较两条流：返回 >0 表示 a 更适合播放
+  // 比较两条流：返回 >0 表示 a 更适合播放（最高分辨率优先，同分辨率优先 H.264）
   const cmp = (a, b) => {
-    if (a.codecRank !== b.codecRank) return b.codecRank - a.codecRank; // rank 越小越好
     if (a.defNum !== b.defNum) return a.defNum - b.defNum;
     if (a.pixels !== b.pixels) return a.pixels - b.pixels;
+    if (a.codecRank !== b.codecRank) return b.codecRank - a.codecRank; // rank 越小越好
     return a.bitrate - b.bitrate;
   };
   let best = null;

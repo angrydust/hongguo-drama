@@ -36,7 +36,7 @@ function HongguoDownload({ onNavigate, active = true }) {
   const textExportRequest = useRef(null);
   const seriesIdRef = useRef(null);
   seriesIdRef.current = seriesData?.series_id;
-  const [downloadQuality, setDownloadQuality] = useState('1080p');
+  const [downloadQuality, setDownloadQuality] = useState('auto');
   const [qualityLoading, setQualityLoading] = useState(true);
   const [openingPlayer, setOpeningPlayer] = useState(false);
   const playPending = useRef(false);
@@ -289,7 +289,7 @@ function HongguoDownload({ onNavigate, active = true }) {
         seriesTitle: seriesData.series_title,
         episodes: allPlayableEps,
         quality: downloadQuality,
-        autoMerge: true,
+        autoMerge: false,
         export: kinds,
         requestId: request.requestId,
       });
@@ -302,7 +302,7 @@ function HongguoDownload({ onNavigate, active = true }) {
             if (isCurrent()) setExportSettingsNote(`导出选项未保存：${error.message || '请稍后重试'}；本次视频已提交，文字导出不受影响。`);
           });
         }
-        if (isCurrent()) setSuccessMsg(`已将《${seriesData.series_title}》整部剧（${allPlayableEps.length} 集）提交至下载队列，全部完成后自动合并为单个文件并删除分集！`);
+        if (isCurrent()) setSuccessMsg(`已将《${seriesData.series_title}》整部剧（${allPlayableEps.length} 集）提交至下载队列，下载完成后可在下载管理中手动合并为单个文件！`);
       } else if (isCurrent()) {
         textExportRequest.current = null;
         setExportNote('');
