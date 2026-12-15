@@ -8,6 +8,7 @@ import SettingsPage from './components/Settings';
 import Player from './components/Player';
 import Browse from './components/Browse';
 import PageMenu from './components/PageMenu';
+import WatchHistory from './components/WatchHistory';
 import { initializeTheme } from './theme';
 import useStealthWindow from './components/useStealthWindow';
 import './components/StealthWindow.css';
@@ -22,6 +23,7 @@ const MENU = [
   { id: 'feed', label: '热播推荐', icon: Film },
   { id: 'download', label: '搜索与下载', icon: Search },
   { id: 'player', label: '我的剧库', icon: Play },
+  { id: 'history', label: '观看记录', icon: Clock },
   { id: 'calendar', label: '收藏与上新', icon: Clock },
   { id: 'manager', label: '下载管理', icon: Download },
   { id: 'account', label: '红果账号', icon: User },
@@ -123,7 +125,7 @@ export default function App({ platformPages = {} }) {
     return window.electronAPI.onNavigate((data) => {
       if (!data || !data.page) return;
       if (data.payload) setPlayerTarget({ ...data.payload, ts: Date.now() });
-      navigate(data.page === 'history' ? 'manager' : data.page);
+      navigate(data.page);
     });
   }, []);
 
@@ -168,6 +170,8 @@ export default function App({ platformPages = {} }) {
         return <Browse active={page === id} onNavigate={navigate} />;
       case 'player':
         return playerMounted ? <Player portrait={layout === 'portrait'} episodesOpen={episodesOpen} setEpisodesOpen={setEpisodesOpen} actionsHidden={actionsHidden || (borderless && layout === 'portrait')} active={page === id} target={playerTarget} onSeriesSelected={rememberPlayerSeries} onFloatingChange={setFloatingPlayer} onNavigate={navigate} lightsOffEnabled={lightsOffEnabled} lightsDimmed={lightsDimmed} onToggleLightsOff={toggleLightsDimmed} /> : null;
+      case 'history':
+        return <WatchHistory active={page === id} onNavigate={navigate} />;
       case 'feed':
         return page === 'feed' ? <DramaFeed onNavigate={navigate} /> : null;
       case 'calendar':
@@ -348,15 +352,15 @@ export default function App({ platformPages = {} }) {
         {storageError && <div className="app-storage-error" role="alert"><span>{t(storageError)}</span><button className="btn btn-outline btn-sm" onClick={() => setStorageError('')}>{t("关闭提示")}</button></div>}
         {visited.map((id) => <main className="main-content" data-page={id} hidden={page !== id} key={id}>{renderPage(id)}</main>)}
         {mobile && <nav className="mobile-navigation" aria-label={t("手机主导航")}>
-          {MENU.filter(item => ['browse','download','player','manager'].includes(item.id)).map(item => {
+          {MENU.filter(item => ['browse','download','player','history'].includes(item.id)).map(item => {
             const Icon = item.icon;
-            return <button key={item.id} aria-current={page === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}><Icon size={21} /><span>{t(({ browse: '发现', download: '搜索', player: '剧库', manager: '下载' })[item.id])}</span></button>;
+            return <button key={item.id} aria-current={page === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}><Icon size={21} /><span>{t(({ browse: '发现', download: '搜索', player: '剧库', history: '记录' })[item.id])}</span></button>;
           })}
           <button aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}><Settings size={21} /><span>{t("更多")}</span></button>
         </nav>}
         {mobile && moreOpen && <div className="mobile-more-mask" onClick={() => setMoreOpen(false)}><section className="mobile-more" role="dialog" aria-modal="true" aria-label={t("更多功能")} onClick={event => event.stopPropagation()}>
           <h2>{t("更多功能")}</h2>
-          {MENU.filter(item => !['browse','download','player','manager'].includes(item.id)).map(item => {
+          {MENU.filter(item => !['browse','download','player','history'].includes(item.id)).map(item => {
             const Icon = item.icon; return <button key={item.id} onClick={() => navigate(item.id)}><Icon size={21} /><span>{t(item.label)}</span></button>;
           })}
           <button className="btn btn-outline" onClick={() => setMoreOpen(false)}>{t("关闭")}</button>
