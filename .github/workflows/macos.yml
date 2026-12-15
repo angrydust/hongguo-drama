@@ -8,6 +8,13 @@ on:
         description: Full frozen source SHA (must match the dispatched ref)
         type: string
         default: ''
+      runner:
+        description: macOS ARM64 runner (self-hosted or macos-latest)
+        type: choice
+        default: self-hosted
+        options:
+          - self-hosted
+          - macos-latest
 
 permissions:
   contents: read
@@ -20,8 +27,7 @@ jobs:
         include:
           - arch: arm64
             lipo_arch: arm64
-            runner: macos-latest
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ inputs.runner == 'macos-latest' && 'macos-latest' || fromJSON('["self-hosted","macOS","ARM64"]') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -42,15 +48,16 @@ jobs:
           node-version: '22'
           cache: npm
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
       - uses: actions/cache@v4
         id: sdk-cache
         with:
           path: build/sdk-playback/darwin-${{ matrix.arch }}/hongguo-sdk-playback
           key: macos-${{ matrix.arch }}-sdk-playback-${{ hashFiles('scripts/build-sdk-playback-mac.sh', 'scripts/sdk-playback/resolve_cli.py', 'scripts/sdk-playback/vendor/**') }}
+
+      - uses: actions/setup-python@v5
+        if: ${{ steps.sdk-cache.outputs.cache-hit != 'true' }}
+        with:
+          python-version: '3.11'
 
       - uses: actions/cache@v4
         id: media-cache
