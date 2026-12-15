@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
@@ -35,12 +36,72 @@ test('accepts only catalogue episode IDs and does not accept URLs or paths', asy
   const second = await api('/api/downloads', { seriesId: '123', episodeIds: ['456'] });
   assert.equal(first.status, 202); assert.equal(first.body.tasks[0].id, second.body.tasks[0].id);
 });
+test('search exposes the source episode count as the result total', async t => {
+  const { api } = await setup(t, {
+    search: async () => ({
+      success: true,
+      results: [{ series_id: '1234567', series_title: '搜索剧', cover: '', episode_count: 77 }],
+      hasMore: false,
+    }),
+  });
+  const result = await api('/api/search?q=搜索剧');
+  assert.equal(result.status, 200);
+  assert.equal(result.body.results[0].total, 77);
+});
+test('a disconnected client aborts the in-flight search signal', async t => {
+  let markStarted, markAborted;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const aborted = new Promise(resolve => { markAborted = resolve; });
+  const { base } = await setup(t, {
+    search: async (_keyword, options) => {
+      markStarted();
+      return new Promise((_, reject) => {
+        options.signal.addEventListener('abort', () => {
+          markAborted();
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        }, { once: true });
+      });
+    },
+  });
+  const request = http.get(`${base}/api/search?q=${encodeURIComponent('断连')}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+  request.on('response', response => response.destroy());
+  request.on('error', () => {});
+  request.end();
+  await started;
+  request.destroy();
+  await Promise.race([
+    aborted,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('search signal was not aborted')), 1000)),
+  ]);
+});
 test('persistent queue survives restart; running tasks require explicit retry', async t => {
   const { app, api, root } = await setup(t);
   const { body } = await api('/api/downloads', { seriesId: '123', episodeIds: ['456', '789'] });
   app.store.update(app.store.get(body.tasks[0].id), { status: 'running' });
   const loaded = new Storage(path.join(root, 'data'), path.join(root, 'downloads'));
   assert.equal(loaded.tasks[0].status, 'interrupted'); assert.equal(loaded.tasks[1].status, 'queued');
+});
+test('download quality uses the shared desktop and Android tiers', async t => {
+  const { api, root } = await setup(t);
+  const result = await api('/api/downloads', { seriesId: '123', episodeIds: ['456'], quality: '540p' });
+  assert.equal(result.status, 202);
+  assert.equal(result.body.tasks[0].quality, '540p');
+  const loaded = new Storage(path.join(root, 'data'), path.join(root, 'downloads'));
+  assert.equal(loaded.tasks[0].quality, '540p');
+});
+test('task listing reuses each reconciled artifact path', async t => {
+  const { app, api } = await setup(t);
+  const added = await api('/api/downloads', { seriesId: '123', episodeIds: ['456'] });
+  const task = app.store.get(added.body.tasks[0].id);
+  fs.writeFileSync(app.store.output(task), Buffer.alloc(2048));
+  app.store.complete(task);
+  const artifact = app.store.artifact.bind(app.store);
+  let checks = 0;
+  app.store.artifact = task => { checks++; return artifact(task); };
+  const listed = await api('/api/tasks');
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.tasks[0].file, path.relative(app.store.root, app.store.artifactPath(task)));
+  assert.equal(checks, 1, 'completed artifacts must be checked once per task-list request');
 });
 test('downloads wait one second after completion and shutdown cancels queued wakeups', async t => {
   let calls = 0;

@@ -1,3 +1,4 @@
+import { DOWNLOAD_QUALITY_OPTIONS, normalizeSavedDownloadQuality, downloadQualityLabel } from './qualityModel.mjs';
 import { t, useLanguage } from '../i18n';
 import React, { useState, useRef, useEffect } from 'react';
 import './HongguoDownload.css';
@@ -75,7 +76,7 @@ function HongguoDownload({ onNavigate, active = true }) {
     let cancelled = false;
     setQualityLoading(true);
     window.electronAPI.getSettings().then((settings) => {
-      if (!cancelled) setDownloadQuality(['1080p', '720p', 'auto'].includes(settings?.download_quality) ? settings.download_quality : '1080p');
+      if (!cancelled) setDownloadQuality(normalizeSavedDownloadQuality(settings?.download_quality));
       if (!cancelled && !exportInitialized.current) {
         const et = settings?.export_text || {};
         setExportKinds({ danmaku: et.danmaku === true, comments: et.comments === true, reviews: et.reviews === true });
@@ -459,9 +460,7 @@ function HongguoDownload({ onNavigate, active = true }) {
                   <select className="input-field" value={downloadQuality}
                     aria-describedby="batch-quality-hint" disabled={qualityLoading || submitting}
                     onChange={(event) => setDownloadQuality(event.target.value)}>
-                    <option value="1080p">{t("1080P（最高画质）")}</option>
-                    <option value="720p">720P</option>
-                    <option value="auto">{t("自动（兼容优先）")}</option>
+                    {DOWNLOAD_QUALITY_OPTIONS.map(quality => <option key={quality} value={quality}>{t(downloadQualityLabel(quality))}</option>)}
                   </select>
                 </label>
                 <button

@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { URL } = require('node:url');
-const { normalizeDownloadQuality } = require('./download-quality');
+const { DOWNLOAD_QUALITY_OPTIONS, normalizeDownloadQuality } = require('./download-quality');
 const { isPublicMediaUrl, webMediaRequestOptions } = require('./web-media-guard');
 const { abortError, throwIfAborted, boundedSignal } = require('./request-signal');
 const playbackSourceOrder = require('./source-order');
@@ -127,7 +127,7 @@ async function apiCall(apiPath, body, retries = 3, timeout = 25000, deadline = 0
       }
       const text = buf.toString('utf8');
       try {
-        return JSON.parse(text);
+        return JSON.parse(preserveLargeJsonIntegers(text, ['vid', 'video_id', 'series_id']));
       } catch (e) {
         const err = new Error(`响应不是合法 JSON（HTTP 200，${buf.length} 字节）: ${text.slice(0, 100)}`);
         err.detail = signal;
@@ -236,6 +236,11 @@ function normalizeVideoUrl(raw) {
     .replace(/&amp;/g, '&')
     .replace(/([?&])Range=[^&]*/gi, '$1')
     .replace(/[?&]$/, '');
+}
+
+function preserveLargeJsonIntegers(raw, fields) {
+  const names = fields.map(field => String(field).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  return raw.replace(new RegExp(`("(?:${names})"\\s*:\\s*)(-?\\d{16,})(?=\\s*[,}\\]])`, 'g'), '$1"$2"');
 }
 
 /** 拉取官网页面 HTML */
@@ -391,7 +396,7 @@ function parseEpisodeListHtml(html, seriesId) {
   if (!vids.length) throw new Error('官网分集列表为空');
 
   const seriesTitle = typeof detail.series_name === 'string' ? detail.series_name : '未命名短剧';
-  const cover = typeof detail.series_cover === 'string' ? detail.series_cover : '';
+  const cover = normalizeCoverUrl(detail.series_cover);
   const accessible = detail.accessible_episode_cnt;
   const webAccessibleEpisodes = accessible != null && /^\d+$/.test(String(accessible))
     ? Math.min(Number(accessible), vids.length) : null;
@@ -822,15 +827,24 @@ async function fetchEpisodeListFresh(seriesId, { deadline = 0, content_type } = 
   if (vl.some(item => item?.series_id && String(item.series_id) !== sid)) {
     throw new Error("备用接口返回了其他剧集的分集");
   }
-  const eps = vl.map((item) => ({
-    vid: String(item.vid),
-    vid_index: item.vid_index || 0,
-    title: item.title || '',
-    series_id: String(item.series_id || sid),
-    series_title: vd.series_title || '',
-    cover: normalizeCoverUrl(vd.series_cover || vd.cover_url || item.cover_url),
-  }));
+  const eps = vl.map((item, index) => {
+    const vid = String(item.vid);
+    if (!/^\d{1,30}$/.test(vid)) throw new Error("备用接口分集编号无效");
+    const vidIndex = Number(item.vid_index);
+    return {
+      vid,
+      vid_index: Number.isSafeInteger(vidIndex) && vidIndex > 0 ? vidIndex : index + 1,
+      title: item.title || '',
+      series_id: String(item.series_id || sid),
+      series_title: vd.series_title || '',
+      cover: normalizeCoverUrl(vd.series_cover || vd.cover_url || item.cover_url),
+    };
+  });
   if (!eps.length) throw new Error('备用接口分集列表为空');
+  if (new Set(eps.map(item => item.vid)).size !== eps.length
+      || new Set(eps.map(item => item.vid_index)).size !== eps.length) {
+    throw new Error('备用接口分集编号重复');
+  }
   eps.sort((a, b) => a.vid_index - b.vid_index);
   return {
     series_id: String(sid),
@@ -931,11 +945,13 @@ async function fetchPlayUrlSingle(vid, sid, options = {}) {
     const contentType = ['1001', '1004'].includes(String(options.content_type || options.contentType)) ? String(options.content_type || options.contentType) : '1004';
     const sdkBatchVids = Array.isArray(options.sdkBatchVids) ? options.sdkBatchVids : undefined;
     const sdkFresh = options.sdkFresh === true;
-    const sourceOrder = playbackSourceOrder.getSourceOrder();
+    const sourceOrder = options.sourceOrder
+      ? playbackSourceOrder.normalizeSourceOrder(options.sourceOrder)
+      : playbackSourceOrder.getSourceOrder();
     const cacheKey = `play:${sid || ''}:${vid}${quality === 'auto' ? '' : `:${quality}`}${contentType === '1004' ? '' : `:type-${contentType}`}${skipWeb ? ':fallback' : ''}${allowLowerQuality ? ':lower-quality' : ''}:order-${sourceOrder.join('-')}`;
     const result = await cachedRequest(cacheKey, 30000, signal => fetchPlayUrlFresh(
       vid, sid, skipWeb, signal, quality, allowLowerQuality, contentType,
-      options.sdkPriority === true, sdkBatchVids, sdkFresh,
+      options.sdkPriority === true, sdkBatchVids, sdkFresh, sourceOrder,
     ), options);
     throwIfAborted(options.signal);
     // Last-resort web recovery must not replace App priority during the penalty window.
@@ -992,7 +1008,7 @@ function classifySourceFailure(source, error) {
     message: network.networkFailure ? `${networkDetails[network.networkFailure]}，请稍后重试` : '网络连接失败，请稍后重试' };
   if (code === 'PREVIEW_ONLY') return { source, code, message: '网页仅提供预览，未作为完整片源' };
   if (code === 'ANONYMOUS_LIMITED') return { source, code, message: '匿名设备暂时受限，已短暂跳过该来源' };
-  if (code === 'QUALITY_UNAVAILABLE') return { source, code, message: ['720p', '1080p'].includes(error?.quality)
+  if (code === 'QUALITY_UNAVAILABLE') return { source, code, message: DOWNLOAD_QUALITY_OPTIONS.includes(error?.quality)
     ? `本集暂无尺寸可确认且满足 ${error.quality} 的 H.264/HEVC 片源，未降级` : '未取得满足所选清晰度的片源，未降级' };
   if (code === 'NO_COMPATIBLE_SOURCE') return { source, code, message: '本集暂未提供兼容的 H.264/HEVC 片源' };
   if (code === 'BUSINESS_REJECTED') return { source, code, message: '接口暂时拒绝本次请求' };
@@ -1017,10 +1033,10 @@ function unavailableSources(sources, quality = 'auto') {
 }
 
 async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'auto', allowLowerQuality = false,
-  contentType = '1004', sdkPriority = false, sdkBatchVids = undefined, sdkFresh = false) {
+  contentType = '1004', sdkPriority = false, sdkBatchVids = undefined, sdkFresh = false, sourceOrderOverride = null) {
   throwIfAborted(signal);
   const sources = [];
-  const requestedOrder = playbackSourceOrder.getSourceOrder();
+  const requestedOrder = sourceOrderOverride || playbackSourceOrder.getSourceOrder();
   let order = skipWeb
     ? [...requestedOrder.filter(item => item !== 'web'), 'web']
     : requestedOrder;

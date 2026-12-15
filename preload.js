@@ -1,5 +1,4 @@
-// 红果短剧 8.6 正式版：版本及发行状态见 package.json 和 docs/release-8.6.md。
-// 红果短剧 6.2：桌面桥接入口，发行说明见 docs/release-6.0.md。
+// 红果短剧 9.4 正式发行：桌面桥接入口，版本及发行状态见 package.json。
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -191,7 +190,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('watch-history-progress', listener);
   },
 
-  // 红果账号（网页扫码，只读同步 APP 观看记录）
+  // 红果账号
+  setProgressSync: (accountId, enabled) => ipcRenderer.invoke('set-progress-sync', accountId, enabled),
+  onAccountProgress: (cb) => {
+    const listener = (_event, data) => cb(data);
+    ipcRenderer.on('account-progress', listener);
+    return () => ipcRenderer.removeListener('account-progress', listener);
+  },
   getAccountStatus: () => ipcRenderer.invoke('get-account-status'),
   openAccountWebLogin: () => ipcRenderer.invoke('open-account-web-login'),
   startAccountLogin: () => ipcRenderer.invoke('start-account-login'),
@@ -200,6 +205,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   logoutAccount: () => ipcRenderer.invoke('logout-account'),
   getAccountHistory: (options) => ipcRenderer.invoke('get-account-history', options),
   getAccountFavorites: () => ipcRenderer.invoke('get-account-favorites'),
+  setAccountFavorite: (seriesId, favorite) => ipcRenderer.invoke('set-account-favorite', seriesId, favorite),
+  moveAccountFavorite: (options) => ipcRenderer.invoke('move-account-favorite', options),
   playAccountFavorite: (seriesId) => ipcRenderer.invoke('play-account-favorite', seriesId),
   playAccountHistory: (seriesId) => ipcRenderer.invoke('play-account-history', seriesId),
   onAccountUpdated: (cb) => {
@@ -239,6 +246,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   selectFolder: () => ipcRenderer.invoke('select-folder'),
   getWindowLayout: () => ipcRenderer.invoke('get-window-layout'),
   setWindowLayout: (mode) => ipcRenderer.invoke('set-window-layout', mode),
+  setWindowButtonsVisible: (visible) => ipcRenderer.invoke('set-window-buttons-visible', visible),
   changeWindowZoom: (direction) => ipcRenderer.invoke('change-window-zoom', direction),
   onInterfaceZoomChanged: (cb) => {
     const listener = (_event, zoom) => cb(zoom);
