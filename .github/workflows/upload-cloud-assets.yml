@@ -35,12 +35,31 @@ permissions:
 
 jobs:
   upload:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, ARM64, oracle]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_sha }}
+
+      - name: Ensure GitHub CLI is available
+        run: |
+          if command -v gh >/dev/null 2>&1; then
+            gh --version | head -1
+            exit 0
+          fi
+          arch=$(uname -m)
+          case "$arch" in
+            aarch64|arm64) gh_arch=arm64 ;;
+            x86_64|amd64) gh_arch=amd64 ;;
+            *) echo "Unsupported arch: $arch" >&2; exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/gh-bin"
+          ver="2.67.0"
+          curl -fLsS "https://github.com/cli/cli/releases/download/v${ver}/gh_${ver}_linux_${gh_arch}.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/gh-bin" --strip-components=2 "gh_${ver}_linux_${gh_arch}/bin/gh"
+          echo "$RUNNER_TEMP/gh-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/gh-bin/gh" --version | head -1
 
       - name: Download verified cloud artifacts
         env:

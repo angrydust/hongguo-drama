@@ -144,7 +144,7 @@ jobs:
 
   combine:
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, ARM64, oracle]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
