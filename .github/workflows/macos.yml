@@ -20,7 +20,7 @@ jobs:
         include:
           - arch: arm64
             lipo_arch: arm64
-            runner: macos-14
+            runner: macos-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
