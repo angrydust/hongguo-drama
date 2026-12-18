@@ -80,11 +80,11 @@ function routeFixture(appError = false) {
   return { ...native, calls };
 }
 const checks = [
-  ['download fallback keeps all lower tiers in descending order without changing strict playback', async () => {
+  ['download fallback keeps only best available tier in variants without silently mixing lower tiers', async () => {
     const f = appFixture({ low: stream('360', 360, 640), mid: stream('720', 720, 1280), high: stream('1080', 1080, 1920), sd: stream('480', 480, 854) });
     const result = await f.fetchAppPlayUrl('11', { quality:'1080p', allowLowerQuality:true });
-    assert.deepEqual(Array.from(result.variants, item => item.url), ['1080','720','480','360'].map(mediaUrl));
-    assert.equal(result.variants[1].quality, '720p');
+    assert.deepEqual(Array.from(result.variants, item => item.url), ['1080'].map(mediaUrl));
+    assert.equal(result.variants[0].quality, '1080p');
     const onlyLow = await appFixture({ low:stream('480',480,854) }).fetchAppPlayUrl('11',{quality:'1080p',allowLowerQuality:true});
     assert.equal(onlyLow.quality,'480p');
     await assert.rejects(f.fetchAppPlayUrl('11',{quality:'4k',allowLowerQuality:true}), /清晰度/);
@@ -135,12 +135,14 @@ const checks = [
       await assert.rejects(appFixture(rows).fetchAppPlayUrl('11', { quality: '1080p' }), { code });
     }
   }],
-  ['auto preserves H264 priority and accepts legacy missing dimensions', async () => {
+  ['auto prefers higher resolution by default, preserves H264 priority under preferH264, and accepts legacy missing dimensions', async () => {
     const rows = { high: stream('high', 1080, 1920, 'hevc'), low: { main_url: mediaUrl('low'), codec_type: 'h264', quality_desc: '720P' } };
     for (const options of [undefined, { quality: 'auto' }]) {
       const result = await appFixture(rows).fetchAppPlayUrl('11', options);
-      assert.equal(result.url, mediaUrl('low')); assert.equal(result.quality, '720P');
+      assert.equal(result.url, mediaUrl('high')); assert.equal(result.quality, '1080p');
     }
+    const compat = await appFixture(rows).fetchAppPlayUrl('11', { quality: 'auto', preferH264: true });
+    assert.equal(compat.url, mediaUrl('low')); assert.equal(compat.quality, '720P');
   }],
   ['auto uses actual dimensions when labels are missing or overstate quality', async () => {
     for (const label of ['1080p', '']) {

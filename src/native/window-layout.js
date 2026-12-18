@@ -1,8 +1,25 @@
+const DEFAULT_INITIAL_WIDTH = 1680;
+const DEFAULT_INITIAL_HEIGHT = 1040;
+const INITIAL_WINDOW_MARGIN = 8;
+const WINDOW_STATE_SCHEMA_VERSION = 2;
+
 // Keep the complete window inside the current display, including after unplugging a monitor.
+function fitInitialWindowBounds(workArea) {
+  const marginX = workArea.width >= 960 ? INITIAL_WINDOW_MARGIN : 0;
+  const marginY = workArea.height >= 640 ? INITIAL_WINDOW_MARGIN : 0;
+  const width = Math.max(1, Math.min(DEFAULT_INITIAL_WIDTH, workArea.width - marginX * 2));
+  const height = Math.max(1, Math.min(DEFAULT_INITIAL_HEIGHT, workArea.height - marginY * 2));
+  return {
+    x: workArea.x + Math.round((workArea.width - width) / 2),
+    y: workArea.y + Math.round((workArea.height - height) / 2),
+    width,
+    height,
+  };
+}
 function fitWindowBounds(mode, current, workArea, previous) {
   if (!['portrait', 'landscape'].includes(mode)) throw new Error('Invalid window layout');
-  const height = Math.min(mode === 'portrait' ? (previous?.height || 940) : (previous?.height || 750), workArea.height);
-  const width = Math.min(mode === 'portrait' ? (previous?.width || Math.min(620, Math.round(height * 0.74))) : (previous?.width || 1100), workArea.width);
+  const height = Math.min(mode === 'portrait' ? (previous?.height || 940) : (previous?.height || DEFAULT_INITIAL_HEIGHT), workArea.height);
+  const width = Math.min(mode === 'portrait' ? (previous?.width || Math.min(620, Math.round(height * 0.74))) : (previous?.width || DEFAULT_INITIAL_WIDTH), workArea.width);
   const origin = mode === 'landscape' && previous ? previous : {
     x: Math.round(current.x + (current.width - width) / 2),
     y: Math.round(current.y + (current.height - height) / 2),
@@ -13,20 +30,8 @@ function fitWindowBounds(mode, current, workArea, previous) {
     width, height,
   };
 }
-function fitImmersiveBounds(workArea, margin = 24) {
-  const maxWidth = Math.min(workArea.width, Math.max(720, workArea.width - margin * 2));
-  const maxHeight = Math.min(workArea.height, Math.max(480, workArea.height - margin * 2));
-  const sidebarWidth = maxWidth <= 760 ? 164 : maxWidth <= 1060 ? 190 : 214;
-  const contentWidth = Math.min(Math.max(320, maxWidth - sidebarWidth), Math.round(maxHeight * 16 / 9));
-  const contentHeight = Math.round(contentWidth * 9 / 16);
-  const width = Math.min(maxWidth, contentWidth + sidebarWidth);
-  const height = Math.min(maxHeight, contentHeight);
-  return {
-    x: workArea.x + Math.round((workArea.width - width) / 2),
-    y: workArea.y + Math.round((workArea.height - height) / 2),
-    width,
-    height,
-  };
+function fitImmersiveBounds(workArea) {
+  return fitInitialWindowBounds(workArea);
 }
 // Window resizing changes available space, never the user's chosen text size.
 function getWindowScale(value = 1) {
@@ -46,7 +51,7 @@ const validBounds = bounds => bounds && ['x', 'y', 'width', 'height'].every(key 
 function restoreMainWindowBounds(store, screen) {
   try {
     const saved = store.getSettings()?.main_window_state;
-    if (!validBounds(saved?.bounds)) return {};
+    if (!validBounds(saved?.bounds) || saved?.schemaVersion !== WINDOW_STATE_SCHEMA_VERSION) return {};
     const display = screen.getAllDisplays().find(item => item.id === saved.displayId) || screen.getPrimaryDisplay();
     if (!display) return {};
     const layout = ['portrait', 'landscape'].includes(saved.layout) ? saved.layout : 'landscape';
@@ -77,6 +82,7 @@ function rememberMainWindowBounds(win, { store, screen, isNormal, getLayout }) {
     const display = screen.getDisplayMatching(bounds);
     if (!Number.isSafeInteger(display.id)) return;
     lastNormal = {
+      schemaVersion: WINDOW_STATE_SCHEMA_VERSION,
       bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
       displayId: display.id,
       layout: getLayout?.() || 'landscape',
@@ -119,4 +125,4 @@ function rememberMainWindowBounds(win, { store, screen, isNormal, getLayout }) {
   return flush;
 }
 
-module.exports = { fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds };
+module.exports = { DEFAULT_INITIAL_WIDTH, DEFAULT_INITIAL_HEIGHT, fitInitialWindowBounds, fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds };

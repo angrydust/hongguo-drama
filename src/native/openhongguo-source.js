@@ -165,7 +165,7 @@ function parseSearchPage(page, pageNumber) {
   };
 }
 
-function selectStreams(playback, quality, allowLowerQuality) {
+function selectStreams(playback, quality, allowLowerQuality, preferH264 = false) {
   const requested = normalizeDownloadQuality(quality);
   const target = requested === 'auto' ? 0 : Number(String(requested).replace(/\D/g, '')) || 0;
   const rows = (Array.isArray(playback?.streams) ? playback.streams : [])
@@ -185,7 +185,10 @@ function selectStreams(playback, quality, allowLowerQuality) {
     .filter(row => requested === 'auto' || allowLowerQuality || !target || row.pixels >= target)
     .sort((a, b) => {
       if (requested === 'auto') {
-        return b.pixels - a.pixels || a.codecRank - b.codecRank || (a.stream.hls ? 1 : 0) - (b.stream.hls ? 1 : 0);
+        return (preferH264
+          ? a.codecRank - b.codecRank || b.pixels - a.pixels
+          : b.pixels - a.pixels || a.codecRank - b.codecRank)
+          || (a.stream.hls ? 1 : 0) - (b.stream.hls ? 1 : 0);
       }
       const aMeets = !target || a.pixels >= target;
       const bMeets = !target || b.pixels >= target;
@@ -286,7 +289,7 @@ function createOpenhongguoSource({
     if (playback.protected && !/^[a-f0-9]{32}$/i.test(contentKey)) {
       throw Object.assign(new Error('openhongguo 未返回有效内容密钥'), { code: 'INVALID_RESPONSE' });
     }
-    const rows = selectStreams(playback, options.quality, options.allowLowerQuality === true);
+    const rows = selectStreams(playback, options.quality, options.allowLowerQuality === true, options.preferH264 === true);
     const candidates = rows.flatMap(row => candidateFrom(row.stream, playback, contentKey || null, vid));
     if (!candidates.length) throw Object.assign(new Error('openhongguo 未返回有效视频地址'), { code: 'MISSING_MODEL' });
     return { ...candidates[0], candidates };
@@ -296,16 +299,27 @@ function createOpenhongguoSource({
     throwIfAborted(options.signal);
     const sid = String(seriesId);
     if (!/^\d{1,30}$/.test(sid)) throw Object.assign(new Error('红果剧集编号无效'), { code: 'INVALID_OPTIONS' });
+    if (now() < anonymousLimitedUntil) {
+      throw Object.assign(new Error('openhongguo 匿名设备暂时受限，已跳过本次请求'), {
+        code: 'ANONYMOUS_LIMITED',
+        cooldown: true,
+      });
+    }
     const client = await withAbort(getClient(), options.signal);
     let details;
     try {
       details = await withAbort(client.getSeriesBatch([sid]), options.signal);
     } catch (error) {
       throwIfAborted(options.signal);
+      noteFailure(error);
       if (error?.code === 'DEVICE_REJECTED' && typeof client.resetDevice === 'function') {
         await withAbort(resetDeviceOnce(client), options.signal).catch(() => {});
         throwIfAborted(options.signal);
-        details = await withAbort(client.getSeriesBatch([sid]), options.signal);
+        try {
+          details = await withAbort(client.getSeriesBatch([sid]), options.signal);
+        } catch (retryError) {
+          throw noteFailure(retryError);
+        }
       } else {
         throw error;
       }

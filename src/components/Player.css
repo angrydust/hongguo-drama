@@ -705,8 +705,36 @@
   .player-lights-scrim { animation: none; }
 }
 
-/* Width mode follows the available width; only the stage clips the picture. */
+/* Picture fill modes: fit / cover / stretch / ambient / width. */
 .player-stage[data-picture-mode] .player-video { object-fit: contain; }
+.player-stage[data-picture-mode="cover"] .player-video,
+.player-stage[data-picture-mode="cover"] .player-transition-frame {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.player-stage[data-picture-mode="stretch"] .player-video,
+.player-stage[data-picture-mode="stretch"] .player-transition-frame {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+.player-stage[data-picture-mode="ambient"] .player-video {
+  position: relative;
+  z-index: 1;
+  object-fit: contain;
+}
+.player-ambient-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(28px) brightness(0.62) saturate(1.25);
+  transform: scale(1.12);
+  pointer-events: none;
+  z-index: 0;
+}
 .player-stage[data-picture-mode="width"] .player-video,
 .player-stage[data-picture-mode="width"] .player-transition-frame {
   position: absolute;
@@ -779,3 +807,6 @@
 .player-header .player-header-right .btn { width: 100%; min-width: 0; min-height: 36px; padding: 6px 8px; font-size: 12px; gap: 7px; justify-content: center; white-space: normal; }
 .player-header-right .btn svg { width: 15px; height: 15px; flex-shrink: 0; }
 .player-header-right .series-count { font-size: inherit; min-width: 0; padding: 0 .35em; }
+.player-next-season-banner { position: absolute; left: 16px; right: 16px; bottom: 72px; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 12px; background: rgba(20, 22, 26, .92); color: #fff; backdrop-filter: blur(8px); font-size: 13px; }
+.player-next-season-actions { display: flex; gap: 8px; }
+.player-toast-action { margin-left: 10px; padding: 2px 8px; border: 1px solid rgba(255, 255, 255, .35); border-radius: 6px; background: rgba(255, 255, 255, .16); color: inherit; font-size: 12px; cursor: pointer; }

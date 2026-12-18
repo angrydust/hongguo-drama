@@ -5,6 +5,7 @@ import {
   favoriteFolderNames,
   filterOfficialFavorites,
   groupFavoriteSeasons,
+  mergeFolderFavorites,
   sortOfficialFavorites,
 } from './officialFavoritesModel.mjs';
 import './AccountManagement.css';
@@ -25,10 +26,16 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [busyRow, setBusyRow] = useState('');
+  const [folderEditor, setFolderEditor] = useState(null); // { mode: 'create' | 'rename', folderId?: string, name: string }
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [loadingFolderId, setLoadingFolderId] = useState('');
+  const [folderErrors, setFolderErrors] = useState({});
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const request = useRef(0);
   const favoritesRequest = useRef(0);
+  const folderLoadRequest = useRef(0);
+  const autoTriedFolders = useRef(new Set());
 
   useEffect(() => { onCountChange?.(favorites.length); }, [favorites, onCountChange]);
   useEffect(() => {
@@ -60,12 +67,20 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
 
   const applyResult = result => {
     if (!result?.success) throw new Error(result?.error || '官方收藏操作失败');
+    folderLoadRequest.current++;
+    autoTriedFolders.current.clear();
+    setLoadingFolderId('');
+    setFolderErrors({});
     if (Array.isArray(result.results)) setFavorites(result.results);
     if (Array.isArray(result.folders)) setFolders(result.folders);
   };
 
   const loadFavorites = useCallback(async () => {
     const version = ++favoritesRequest.current;
+    folderLoadRequest.current++;
+    autoTriedFolders.current.clear();
+    setLoadingFolderId('');
+    setFolderErrors({});
     try {
       const result = await window.electronAPI.getAccountFavorites?.();
       if (version !== favoritesRequest.current) return;
@@ -78,6 +93,52 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
     }
   }, []);
 
+  const loadSingleFolder = useCallback(async folderObj => {
+    const id = String(folderObj?.folder_id || '');
+    if (!id || !window.electronAPI?.getAccountFolderFavorites) return;
+    const version = ++folderLoadRequest.current;
+    autoTriedFolders.current.add(id);
+    setLoadingFolderId(id);
+    setFolderErrors(prev => ({ ...prev, [id]: '' }));
+    try {
+      const result = await window.electronAPI.getAccountFolderFavorites(id, folderObj.folder_name || '');
+      if (version !== folderLoadRequest.current) return;
+      if (result?.signedIn === false) return;
+      const incoming = Array.isArray(result?.results) ? result.results : [];
+      const complete = result?.complete === true;
+      if (incoming.length > 0 || complete) {
+        setFavorites(prev => mergeFolderFavorites(prev, incoming, result?.folder || folderObj, { complete }));
+      }
+      if (result?.folder) {
+        setFolders(prev => prev.map(item => (
+          String(item.folder_id) === id ? { ...item, ...result.folder } : item
+        )));
+      }
+      if (!result?.success) {
+        setFolderErrors(prev => ({ ...prev, [id]: result?.error || '收藏夹读取失败，请稍后重试' }));
+      } else if (result?.warning) {
+        setFolderErrors(prev => ({ ...prev, [id]: result.warning }));
+      } else if (!complete) {
+        setFolderErrors(prev => ({ ...prev, [id]: '收藏夹读取未完成，请重试' }));
+      }
+    } catch (failure) {
+      if (version === folderLoadRequest.current) {
+        setFolderErrors(prev => ({ ...prev, [id]: failure.message || '收藏夹读取失败，请稍后重试' }));
+      }
+    } finally {
+      if (version === folderLoadRequest.current) setLoadingFolderId('');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!folders.length || folders.some(item => item.loaded === false)) return;
+    setError(currentError => {
+      if (!currentError || !currentError.includes('收藏夹读取超时')) return currentError;
+      const parts = currentError.split('；').filter(part => !part.includes('收藏夹读取超时'));
+      return parts.join('；');
+    });
+  }, [folders]);
+
   const load = useCallback(async () => {
     const version = ++request.current;
     try {
@@ -89,6 +150,10 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
       if (result.signedIn) await loadFavorites();
       else {
         favoritesRequest.current++;
+        folderLoadRequest.current++;
+        autoTriedFolders.current.clear();
+        setLoadingFolderId('');
+        setFolderErrors({});
         setFavorites([]);
         setFolders([]);
       }
@@ -101,7 +166,11 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
 
   useEffect(() => {
     if (active) load();
-    return () => { request.current++; };
+    return () => {
+      request.current++;
+      favoritesRequest.current++;
+      folderLoadRequest.current++;
+    };
   }, [active, load]);
   useEffect(() => {
     if (!active) return undefined;
@@ -173,6 +242,68 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
     try { await loadFavorites(); } finally { setBusy(false); }
   };
 
+  const selectedFolderObj = useMemo(() => {
+    if (!favoriteFolder.startsWith('folder:')) return null;
+    const id = favoriteFolder.slice(7);
+    return availableFolders.find(folder => String(folder.folder_id) === id) || null;
+  }, [availableFolders, favoriteFolder]);
+
+  const selectedFolderId = selectedFolderObj ? String(selectedFolderObj.folder_id) : '';
+  const selectedFolderLoading = Boolean(selectedFolderId && loadingFolderId === selectedFolderId);
+  const selectedFolderIncomplete = Boolean(selectedFolderObj && selectedFolderObj.loaded === false);
+  const selectedFolderError = selectedFolderId ? (folderErrors[selectedFolderId] || '') : '';
+
+  useEffect(() => {
+    if (!active || busy || !selectedFolderObj || selectedFolderObj.loaded !== false) return;
+    const id = String(selectedFolderObj.folder_id);
+    if (loadingFolderId === id || folderErrors[id] || autoTriedFolders.current.has(id)) return;
+    loadSingleFolder(selectedFolderObj);
+  }, [active, busy, selectedFolderObj, loadingFolderId, folderErrors, loadSingleFolder]);
+
+  const submitFolderEditor = async event => {
+    event?.preventDefault?.();
+    const name = String(folderEditor?.name || '').trim();
+    if (!folderEditor || !name || folderBusy) return;
+    setFolderBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = folderEditor.mode === 'rename'
+        ? await window.electronAPI.renameAccountFolder?.(folderEditor.folderId, name)
+        : await window.electronAPI.createAccountFolder?.(name);
+      if (!result?.success) throw new Error(result?.error || '收藏夹操作失败');
+      setFolderEditor(null);
+      if (Array.isArray(result.results) || Array.isArray(result.folders)) applyResult(result);
+      else await loadFavorites();
+      setNotice(folderEditor.mode === 'rename' ? t('已重命名收藏夹“{0}”', [name]) : t('已新建收藏夹“{0}”', [name]));
+    } catch (failure) {
+      setError(failure.message || '收藏夹操作失败，请重试');
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const deleteSelectedFolder = async () => {
+    if (!selectedFolderObj || folderBusy) return;
+    if (window.confirm && !window.confirm(t('确定删除收藏夹“{0}”吗？删除后其中的短剧会移出该收藏夹。', [selectedFolderObj.folder_name]))) return;
+    setFolderBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await window.electronAPI.deleteAccountFolders?.([selectedFolderObj.folder_id]);
+      if (!result?.success) throw new Error(result?.error || '删除收藏夹失败');
+      setFavoriteFolder('all');
+      setFolderEditor(null);
+      if (Array.isArray(result.results) || Array.isArray(result.folders)) applyResult(result);
+      else await loadFavorites();
+      setNotice(t('已删除收藏夹“{0}”', [selectedFolderObj.folder_name]));
+    } catch (failure) {
+      setError(failure.message || '删除收藏夹失败，请重试');
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
   const renderRow = row => {
     const folderNames = favoriteFolderNames(row);
     const membership = sourceMembership(row);
@@ -190,7 +321,7 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
           <Play size={18} />
         </span>
         <span className="account-history-copy">
-          <strong>{row.series_title}{parsed ? ` · ${parsed}` : ''}</strong>
+          <strong>{row.series_title}{parsed ? ` · ${t(parsed)}` : ''}</strong>
           <small>{folderNames.length ? `${folderNames.join(' / ')} · ` : `${t("书架")} · `}{row.total ? t(`共 ${row.total} 集`) : t('集数未知')}</small>
           {row.intro && <span className="official-favorite-intro">{row.intro}</span>}
           <small>{t(row.collectedAt ? new Date(row.collectedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '收藏时间未知')}</small>
@@ -227,7 +358,7 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
       {availableFolders.length > 0 && <label>{t("收藏夹")}<select className="input-field" value={favoriteFolder} onChange={event => setFavoriteFolder(event.target.value)}>
         <option value="all">{t("全部")}</option>
         {hasUnfiledFavorites && <option value="unfiled">{t("未分类")}</option>}
-        {availableFolders.map(folder => <option key={folder.folder_id} value={`folder:${folder.folder_id}`}>{folder.folder_name}</option>)}
+        {availableFolders.map(folder => <option key={folder.folder_id} value={`folder:${folder.folder_id}`}>{folder.folder_name}{folder.loaded === false ? t('（待加载）') : ''}</option>)}
       </select></label>}
       <label>{t("排序")}<select className="input-field" value={sortMode} onChange={event => setSortMode(event.target.value)}>
         <option value="recent">{t("最近收藏")}</option>
@@ -237,16 +368,52 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
       </select></label>
       <label>{t("搜索")}<input className="input-field" type="search" value={favoriteQuery} onChange={event => setFavoriteQuery(event.target.value)} placeholder={t("输入剧名")} /></label>
       <label className="official-favorite-group-toggle"><input type="checkbox" checked={groupSeasons} onChange={event => setGroupSeasons(event.target.checked)} />{t("归并同剧不同季")}</label>
+      {window.electronAPI?.createAccountFolder && <button className="btn btn-outline" type="button" disabled={busy || folderBusy}
+        onClick={() => setFolderEditor({ mode: 'create', name: '' })}>{t("新建收藏夹")}</button>}
+      {selectedFolderObj && window.electronAPI?.renameAccountFolder && <button className="btn btn-outline" type="button" disabled={busy || folderBusy}
+        onClick={() => setFolderEditor({ mode: 'rename', folderId: selectedFolderObj.folder_id, name: selectedFolderObj.folder_name })}>{t("重命名")}</button>}
+      {selectedFolderObj && window.electronAPI?.deleteAccountFolders && <button className="btn btn-outline" type="button" disabled={busy || folderBusy}
+        onClick={deleteSelectedFolder}>{t("删除收藏夹")}</button>}
       <button className="btn btn-outline" type="button" disabled={busy || !!busyRow} onClick={refresh}><RefreshCw size={15} />{t("刷新收藏")}</button>
     </div>
-    {!favorites.length ? <div className="account-history-empty">{t("红果账号的收藏夹是空的。")}</div>
-      : !visibleFavorites.length ? <div className="account-history-empty">{t("没有匹配的收藏。")}</div>
-      : groupSeasons
-        ? <div className="official-favorite-groups">{favoriteGroups.map(group => <section key={group.key} className="official-favorite-group">
-          <h4>{group.title}<span>{t(`${group.items.length} 部`)}</span></h4>
-          <ul className="account-history-list">{group.items.map(renderRow)}</ul>
-        </section>)}</div>
-        : <ul className="account-history-list">{visibleFavorites.map(renderRow)}</ul>}
+    {folderEditor && <form className="official-folder-editor" onSubmit={submitFolderEditor}>
+      <input className="input-field" type="text" maxLength={20} value={folderEditor.name} disabled={folderBusy}
+        placeholder={t(folderEditor.mode === 'rename' ? '输入新收藏夹名称' : '输入收藏夹名称')}
+        onChange={event => setFolderEditor(prev => (prev ? { ...prev, name: event.target.value } : prev))} />
+      <button className="btn btn-primary btn-sm" type="submit" disabled={folderBusy || !folderEditor.name.trim()}>
+        {t(folderBusy ? '处理中…' : folderEditor.mode === 'rename' ? '保存名称' : '创建')}
+      </button>
+      <button className="btn btn-outline btn-sm" type="button" disabled={folderBusy} onClick={() => setFolderEditor(null)}>{t("取消")}</button>
+    </form>}
+    {selectedFolderLoading ? <p role="status">{t("正在读取收藏夹…")}</p>
+      : selectedFolderIncomplete && !favoriteQuery.trim() && !visibleFavorites.length ? <div className="account-history-empty">
+        <p>{t(selectedFolderError || selectedFolderObj?.error || "该收藏夹暂未读取完整，请点击重试。")}</p>
+        {window.electronAPI?.getAccountFolderFavorites && <button className="btn btn-outline btn-sm" type="button" disabled={busy || selectedFolderLoading}
+          onClick={() => loadSingleFolder(selectedFolderObj)}><RefreshCw size={14} />{t("重新读取该收藏夹")}</button>}
+      </div>
+      : !favorites.length ? <div className="account-history-empty">{t(error ? "官方收藏夹读取失败，请点击「刷新收藏」重试。" : "红果账号的收藏夹是空的。")}</div>
+      : !visibleFavorites.length ? <>
+        {selectedFolderIncomplete && window.electronAPI?.getAccountFolderFavorites && <div className="history-error" role="status">
+          <span>{t(selectedFolderError || "该收藏夹仅读取了部分内容")}</span>
+          <button className="btn btn-outline btn-sm" type="button" disabled={busy || selectedFolderLoading}
+            onClick={() => loadSingleFolder(selectedFolderObj)}><RefreshCw size={14} />{t("重新读取该收藏夹")}</button>
+        </div>}
+        <div className="account-history-empty">{t("没有匹配的收藏。")}</div>
+      </>
+      : <>
+        {selectedFolderIncomplete && window.electronAPI?.getAccountFolderFavorites && <div className="history-error" role="status">
+          <span>{t(selectedFolderError || "该收藏夹仅读取了部分内容")}</span>
+          <button className="btn btn-outline btn-sm" type="button" disabled={busy || selectedFolderLoading}
+            onClick={() => loadSingleFolder(selectedFolderObj)}><RefreshCw size={14} />{t("重新读取该收藏夹")}</button>
+        </div>}
+        {groupSeasons
+          ? <div className="official-favorite-groups">{favoriteGroups.map(group => <section key={group.key} className="official-favorite-group">
+            <h4>{group.title}<span>{t(`${group.items.length} 部`)}</span></h4>
+            <ul className="account-history-list">{group.items.map(renderRow)}</ul>
+          </section>)}</div>
+          : <ul className="account-history-list">{visibleFavorites.map(renderRow)}</ul>}
+      </>}
+    {selectedFolderError && !selectedFolderIncomplete && <div className="history-error" role="alert"><span>{t(selectedFolderError)}</span></div>}
     {error && <div className="history-error" role="alert"><span>{t(error)}</span></div>}
     {notice && <p className="official-favorite-notice" role="status">{t(notice)}</p>}
   </section>;

@@ -64,6 +64,7 @@
       "main.js",
       "preload.js",
       "dist-react/**/*",
+      "build/icon.png",
       "build/sdk-playback/README.txt",
       "source-packs/**/*",
       "src/native/**/*",
@@ -74,6 +75,7 @@
     ],
     "asar": true,
     "asarUnpack": [
+      "build/icon.png",
       "build/sdk-playback/**/*"
     ],
     "artifactName": "hongguo-downloader-10.1-${os}-${arch}.${ext}",

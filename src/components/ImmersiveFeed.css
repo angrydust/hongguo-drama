@@ -8,6 +8,26 @@
   isolation: isolate;
 }
 
+/* 关灯模式：把沉浸刷剧舞台抬升到全屏暗幕（z-index: 40）之上，压暗左侧栏与四周浮层，但保留视频和控制栏原亮度 */
+.immersive-feed:has(.player-lights-stage) {
+  z-index: 45;
+}
+
+.immersive-feed:has(.player-lights-stage) .immersive-backdrop {
+  opacity: 0.08;
+  transition: opacity .2s ease;
+}
+
+.immersive-feed:has(.player-lights-stage) .immersive-overlay {
+  opacity: 0.14;
+  transition: opacity .2s ease;
+}
+
+.immersive-feed:has(.player-lights-stage) .immersive-overlay:hover,
+.immersive-feed:has(.player-lights-stage) .immersive-overlay:focus-within {
+  opacity: 1;
+}
+
 .immersive-backdrop,
 .immersive-shade,
 .immersive-player,
@@ -278,8 +298,8 @@
 }
 
 .immersive-actions svg {
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
 }
 
 .immersive-actions button:hover:not(:disabled),
@@ -298,9 +318,41 @@
 }
 
 .immersive-actions small {
-  color: rgba(255, 255, 255, .68);
-  font-size: 8px;
+  color: rgba(255, 255, 255, .86);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+
+.immersive-context-menu {
+  position: absolute;
+  z-index: 30;
+  min-width: 124px;
+  padding: 5px;
+  border-radius: 10px;
+  background: rgba(22, 24, 30, .92);
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .48);
+  backdrop-filter: blur(12px);
+  pointer-events: auto;
+}
+
+.immersive-context-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.immersive-context-menu button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, .12);
+  color: #ff737d;
 }
 
 .immersive-bottom {
@@ -634,10 +686,6 @@
   aspect-ratio: auto;
   margin: 0;
   border-radius: 0;
-}
-
-.player-immersive .player-video {
-  object-fit: contain;
 }
 
 /* Keep an open player menu above the immersive header instead of covering its title. */

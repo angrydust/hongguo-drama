@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom } = require('../src/native/window-layout');
+const { DEFAULT_INITIAL_WIDTH, DEFAULT_INITIAL_HEIGHT, fitInitialWindowBounds, fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom } = require('../src/native/window-layout');
 const screen = { x: 0, y: 25, width: 1440, height: 850 };
 const current = { x: 100, y: 100, width: 1100, height: 750 };
 const portrait = fitWindowBounds('portrait', current, screen);
@@ -15,7 +15,17 @@ assert(moved.x >= -1024 && moved.x + moved.width <= 0);
 assert(moved.height <= 700);
 const small = fitWindowBounds('portrait', current, { x: 0, y: 0, width: 800, height: 600 });
 assert(small.width < small.height && small.height <= 600);
-assert.deepEqual(fitImmersiveBounds(screen), { x: 24, y: 119, width: 1392, height: 663 }, 'normal displays retain the immersive layout and margin');
+assert.deepEqual(fitImmersiveBounds(screen), { x: 8, y: 33, width: 1424, height: 834 }, '1440x850 display fills work area with clean 8px margin');
+assert.deepEqual(
+  fitInitialWindowBounds({ x: 0, y: 25, width: 1920, height: 1055 }),
+  { x: 120, y: 33, width: DEFAULT_INITIAL_WIDTH, height: 1039 },
+  'large displays open centered filling up to 1680x1040',
+);
+assert.deepEqual(
+  fitImmersiveBounds({ x: 0, y: 25, width: 1920, height: 1055 }),
+  fitInitialWindowBounds({ x: 0, y: 25, width: 1920, height: 1055 }),
+  'immersive layout matches first-launch initial window size',
+);
 for (const workArea of [
   { x: 0, y: 0, width: 600, height: 600 },
   { x: -800, y: 25, width: 600, height: 600 },
@@ -57,6 +67,8 @@ assert.equal(saved, beforeFailure, 'failed zoom save does not mutate existing se
 assert.throws(() => saveWindowZoom(store, 'invalid'), /Invalid/);
 const mainSource = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
 const setWindowLayout = mainSource.slice(mainSource.indexOf("ipcMain.handle('set-window-layout'"), mainSource.indexOf('// ===== 窗口创建 ====='));
+assert.match(setWindowLayout, /if \(mode === 'immersive' && win\.isFullScreen\(\)\)\s*\{[\s\S]*?episodePanel\.close\(\);[\s\S]*?windowLayout = targetMode;[\s\S]*?return \{ success: true, mode: targetMode \};[\s\S]*?\}/,
+  'switching to immersive feed while fullscreen must keep fullscreen active');
 assert.match(setWindowLayout, /suppressLayoutMemory\(\);\s*win\.setBounds\(bounds\)/,
   'programmatic layout bounds must suppress asynchronous resize memory');
 assert.match(mainSource, /Date\.now\(\) >= layoutMemorySuppressedUntil/,
